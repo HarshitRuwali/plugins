@@ -23,17 +23,12 @@ export function osFailure(error: unknown): PythonCrash {
   return new PythonCrash(osCrash(errno), `${pythonOsError(errno)}: [Errno ${errno}] ${strerror(errno)}`);
 }
 
-function missingRoot(root: string, creationFailure: string | undefined): BrowseError {
-  const why = creationFailure === undefined ? "" : `, and creating it failed (${creationFailure})`;
-  return new BrowseError(`${root} doesn't exist${why}`, 1, undefined, "unsafe_path");
-}
-
-function rootRefusal(root: string, creationFailure: string | undefined): BrowseError | undefined {
+function rootRefusal(root: string): BrowseError | undefined {
   let info: Stats;
   try {
     info = lstatSync(root);
   } catch (error) {
-    if (errnoOf(error) === ENOENT) return missingRoot(root, creationFailure);
+    if (errnoOf(error) === ENOENT) return new BrowseError(`${root} doesn't exist`, 1, undefined, "unsafe_path");
     if (errnoOf(error) === ENOTDIR) return new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
     throw osFailure(error);
   }
@@ -57,44 +52,30 @@ function browseRefusal(root: string): BrowseError | undefined {
   return undefined;
 }
 
-function openOrRefuse(root: string, creationFailure?: string): Dir {
-  try {
-    return openPrivate(root, [DIR_NAME], true);
-  } catch (error) {
-    if (!(error instanceof PathError)) {
-      if (codeOf(error) === "ENOENT") throw missingRoot(root, creationFailure);
-      throw osFailure(error);
-    }
-    throw rootRefusal(root, creationFailure) ?? browseRefusal(root) ?? new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
-  }
-}
-
-function createRoot(root: string): string | undefined {
-  try {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    return undefined;
-  } catch (error) {
-    return strerror(errnoOf(error));
-  }
-}
-
-const creatableRoots = new Set<string>();
-
 export function browseRoot(dataDir: string | undefined): string {
   const named = namedDataRoot(dataDir);
   if (named !== undefined) return named;
   const installed = installedDataDir();
-  if (isAbsolute(installed)) creatableRoots.add(installed);
+  if (isAbsolute(installed)) createMissingRoot(installed);
   return installed;
+}
+
+function createMissingRoot(root: string): void {
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+  } catch {}
 }
 
 export function openBrowseDir(root: string): Dir {
   try {
-    return openOrRefuse(root);
+    return openPrivate(root, [DIR_NAME], true);
   } catch (error) {
-    if (!(error instanceof BrowseError) || !creatableRoots.has(root)) throw error;
+    if (!(error instanceof PathError)) {
+      if (codeOf(error) === "ENOENT") throw new BrowseError(`${root} doesn't exist`, 1, undefined, "unsafe_path");
+      throw osFailure(error);
+    }
+    throw rootRefusal(root) ?? browseRefusal(root) ?? new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
   }
-  return openOrRefuse(root, createRoot(root));
 }
 
 export function checkSocket(dir: Dir, name: string): void {

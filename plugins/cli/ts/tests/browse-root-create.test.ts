@@ -73,17 +73,19 @@ function mode(file: string): number {
 }
 
 const linuxTest = LINUX ? test : test.skip;
+const SPAWN_TIMEOUT_MS = 60_000;
 const linuxUserTest = LINUX && process.getuid?.() !== 0 ? test : test.skip;
 
 describe("the default data folder is created when missing", () => {
   test("a fresh HOME gets a private data folder and Browse folder, even with a permissive umask", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const root = browseRoot(undefined);
+      expect(fs.existsSync(installedDataDir())).toBe(false);
+      const root = withUmask(0, () => browseRoot(undefined));
+      expect(root).toBe(installedDataDir());
       expect(root.startsWith(home)).toBe(true);
-      expect(fs.existsSync(root)).toBe(false);
-      withUmask(0, () => opened(root));
       expect(mode(root)).toBe(0o700);
+      withUmask(0, () => opened(root));
       expect(mode(path.join(root, DIR_NAME))).toBe(0o700);
     });
   });
@@ -93,7 +95,7 @@ describe("the default data folder is created when missing", () => {
       const home = freshHome();
       const configHome = path.join(home, "other", "config");
       withEnv({ HOME: home, [variable]: configHome }, () => {
-        const root = browseRoot(undefined);
+        const root = withUmask(0, () => browseRoot(undefined));
         expect(root).toBe(path.join(configHome, "ardia"));
         withUmask(0, () => opened(root));
         for (const created of [path.join(home, "other"), configHome, root, path.join(root, DIR_NAME)]) expect(mode(created)).toBe(0o700);
@@ -104,9 +106,9 @@ describe("the default data folder is created when missing", () => {
   test("an existing data folder is used as it is", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
+      fs.mkdirSync(installedDataDir(), { recursive: true });
+      fs.chmodSync(installedDataDir(), 0o755);
       const root = browseRoot(undefined);
-      fs.mkdirSync(root, { recursive: true });
-      fs.chmodSync(root, 0o755);
       opened(root);
       expect(mode(root)).toBe(0o755);
       expect(mode(path.join(root, DIR_NAME))).toBe(0o700);
@@ -131,9 +133,9 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     const target = path.join(home, "target");
     fs.mkdirSync(target, { mode: 0o700 });
     withEnv({ HOME: home }, () => {
+      fs.mkdirSync(path.dirname(installedDataDir()), { recursive: true });
+      fs.symlinkSync(target, installedDataDir());
       const root = browseRoot(undefined);
-      fs.mkdirSync(path.dirname(root), { recursive: true });
-      fs.symlinkSync(target, root);
       const error = refusal(root);
       expect(error.fallback).toBe("unsafe_path");
       expect(error.exit).toBe(1);
@@ -146,9 +148,9 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     const home = freshHome();
     const target = path.join(home, "nowhere");
     withEnv({ HOME: home }, () => {
+      fs.mkdirSync(path.dirname(installedDataDir()), { recursive: true });
+      fs.symlinkSync(target, installedDataDir());
       const root = browseRoot(undefined);
-      fs.mkdirSync(path.dirname(root), { recursive: true });
-      fs.symlinkSync(target, root);
       const error = refusal(root);
       expect(error.fallback).toBe("unsafe_path");
       expect(error.text).toBe(`${root} is a symbolic link or not a folder`);
@@ -159,16 +161,16 @@ describe("an unsafe or unusable default data folder is still refused", () => {
   test("a file in its place is refused", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
+      fs.mkdirSync(path.dirname(installedDataDir()), { recursive: true });
+      fs.writeFileSync(installedDataDir(), "");
       const root = browseRoot(undefined);
-      fs.mkdirSync(path.dirname(root), { recursive: true });
-      fs.writeFileSync(root, "");
       const error = refusal(root);
       expect(error.fallback).toBe("unsafe_path");
       expect(error.text).toBe(`${root} is a symbolic link or not a folder`);
     });
   });
 
-  linuxUserTest("a folder that can't be created is refused with the reason", () => {
+  linuxUserTest("a folder that can't be created is refused", () => {
     const home = freshHome();
     const locked = path.join(home, "locked");
     fs.mkdirSync(locked, { mode: 0o500 });
@@ -178,7 +180,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
         const error = refusal(root);
         expect(error.fallback).toBe("unsafe_path");
         expect(error.exit).toBe(1);
-        expect(error.text).toBe(`${root} doesn't exist, and creating it failed (Permission denied)`);
+        expect(error.text).toBe(`${root} doesn't exist`);
       });
     } finally {
       fs.chmodSync(locked, 0o700);
@@ -234,6 +236,26 @@ describe("an unsafe or unusable default data folder is still refused", () => {
       });
     }
   });
+
+  test("selecting the default earlier in the process doesn't let a named selection of that path create it", () => {
+    for (const how of ["flag", "env"] as const) {
+      const home = freshHome();
+      withEnv({ HOME: home }, () => {
+        const installed = browseRoot(undefined);
+        opened(installed);
+        fs.rmSync(installed, { recursive: true });
+      });
+      const installed = withEnv({ HOME: home }, () => installedDataDir());
+      withEnv(how === "env" ? { HOME: home, ARDIA_DATA_DIR: installed } : { HOME: home }, () => {
+        const root = browseRoot(how === "flag" ? installed : undefined);
+        expect(root).toBe(installed);
+        const error = refusal(root);
+        expect(error.fallback).toBe("unsafe_path");
+        expect(error.text).toBe(`${root} doesn't exist`);
+        expect(fs.existsSync(root)).toBe(false);
+      });
+    }
+  });
 });
 
 describe("ardia browse with a fresh HOME and no Ardia", () => {
@@ -265,7 +287,7 @@ describe("ardia browse with a fresh HOME and no Ardia", () => {
     const root = withEnv({ HOME: home }, () => installedDataDir());
     expect(mode(root)).toBe(0o700);
     expect(mode(path.join(root, DIR_NAME))).toBe(0o700);
-  });
+  }, SPAWN_TIMEOUT_MS);
 
   linuxTest("browse with a config home that doesn't exist says Ardia isn't running, for XDG_CONFIG_HOME and ARDIA_CONFIG_HOME", () => {
     for (const variable of ["XDG_CONFIG_HOME", "ARDIA_CONFIG_HOME"]) {
@@ -275,5 +297,5 @@ describe("ardia browse with a fresh HOME and no Ardia", () => {
       expect(browse.status).toBe(2);
       expect(mode(path.join(home, "other", "ardia"))).toBe(0o700);
     }
-  });
+  }, SPAWN_TIMEOUT_MS);
 });
