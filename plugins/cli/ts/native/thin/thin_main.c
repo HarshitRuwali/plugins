@@ -241,11 +241,11 @@ int main(int argc, char **argv) {
   char installed_root[PATH_MAX];
   bool has_installed_root = resolve_installed_dir(installed_root);
   if (!is_dev_build() && !has_installed_root) fallback_exec(core_path, argv);
-  bool names_data_dir = (f.v_data_dir != NULL && f.v_data_dir[0] != '\0') || env_nonempty("ARDIA_DATA_DIR") != NULL;
   bool names_installed_root = false;
   bool reads_app_data_folder = false;
   char app_data_folder[PATH_MAX];
 #if !defined(__APPLE__)
+  bool names_data_dir = (f.v_data_dir != NULL && f.v_data_dir[0] != '\0') || env_nonempty("ARDIA_DATA_DIR") != NULL;
   names_installed_root = names_data_dir && has_installed_root && strcmp(data_root, installed_root) == 0;
   if (!names_data_dir && f.v_port == NULL) {
     if (!resolve_app_data_folder(app_data_folder)) fallback_exec(core_path, argv);
