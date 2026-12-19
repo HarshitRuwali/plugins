@@ -50,6 +50,18 @@ describe("page.waitForEvent in the prelude", () => {
     expect(wait["since"]).toBeUndefined();
   });
 
+  test("a popup the session's own input opened is owned, so closeTabs closes it", async () => {
+    const answer = (openedBySession: boolean) => (request: Record<string, unknown>) =>
+      request["op"] === "waitEvent" ? ok({ event: "popup", targetId: "P9", tabId: "t9", url: "https://pop.test/", title: "Pop", openedBySession }) : ok();
+    const source = 'const p = await page.waitForEvent("popup"); await closeTabs({ keep: [] }); return p.owned';
+    const owned = await runMock(source, answer(true));
+    expect(owned.result["value"]).toBe(true);
+    expect(calls(owned.requests)).toEqual([["tab", "close", "P9"]]);
+    const borrowed = await runMock(source, answer(false));
+    expect(borrowed.result["value"]).toBe(false);
+    expect(calls(borrowed.requests)).toEqual([]);
+  });
+
   test("a tab handle waits on its own target with the given timeout", async () => {
     const source = 'const t = await openTab("https://a.test/"); const d = await t.waitForEvent("download", 5000); return [d.filename, d.suggestedFilename(), String(d.url), d.url(), d.state]';
     const { requests, result } = await runMock(source, (request) => {

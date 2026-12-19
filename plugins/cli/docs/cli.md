@@ -701,7 +701,11 @@ deliver input there…`. Telemetry: `error_code` `no_session_tab` counts agents 
 picking a tab (it should fall as the skill's `batch "tab active" "snapshot -i"` start spreads), and `tab` commands with
 no error count the picks. `close` and `tab close` close only tabs this session opened, and not one another live session
 uses (reserved through the tab registry; the answer says which stayed open); the guard refuses `Browser.close` on every
-socket. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
+socket. A popup counts as opened by this session when the session's own input opened it: Chromium names the tab it came
+from, and the session sent that tab a click, key press, touch or typed text within the last 5 s, the time Chromium's
+user activation lasts. It is recorded and closed like the session's other tabs, and a script's popup handle is
+`owned`. A popup a page opens without that input, or after the user's own click, stays the user's. Telemetry:
+`popup_adopted` is set on a command during which the session took a popup this way. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
 session is closing), with the `tab-…` id `ardia windows` prints when the app reports the tab's target, and which
 session opened or uses each. `tab <id>` takes `tN`, a label, a target id or that `tab-…` id (an unloaded tab is
 `tab_asleep`). When a tab's page is replaced, the session follows it only where the app's `targetId` says it went,

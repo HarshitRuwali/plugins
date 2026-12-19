@@ -1261,7 +1261,7 @@ export const WAIT_EVENTS: readonly SignalKind[] = ["popup", "download", "dialog"
 export function signalData(state: State, signal: Signal): Record<string, unknown> {
   if (signal.kind === "popup") {
     const info = state.targetInfos.get(signal.target);
-    return { event: "popup", targetId: signal.target, tabId: state.tabId(signal.target), url: String(info?.["url"] || signal.url), title: String(info?.["title"] || signal.title), openedBySession: false };
+    return { event: "popup", targetId: signal.target, tabId: state.tabId(signal.target), url: String(info?.["url"] || signal.url), title: String(info?.["title"] || signal.title), openedBySession: state.opened.has(signal.target) };
   }
   if (signal.kind === "download") return { event: "download", filename: signal.name, state: signal.state, url: signal.url, guid: signal.target };
   if (signal.kind === "dialog") return { event: "dialog", type: signal.dialogType, message: signal.message, defaultValue: signal.defaultPrompt, autoAccepted: signal.auto, url: signal.url, targetId: signal.target };

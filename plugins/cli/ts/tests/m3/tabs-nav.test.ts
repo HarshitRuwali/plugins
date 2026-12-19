@@ -6,8 +6,9 @@ import { monotonic } from "../../src/browse/state/wait.ts";
 import { Ctx } from "../../src/browse/commands/ctx.ts";
 import { dispatch, served } from "../../src/browse/commands/all.ts";
 import { tabLine } from "../../src/browse/commands/tabs.ts";
+import { signalData } from "../../src/browse/script/script.ts";
 import { Element, type Page } from "../../src/browse/state/page.ts";
-import { type State } from "../../src/browse/state/state.ts";
+import { POPUP_AFTER_INPUT, type State } from "../../src/browse/state/state.ts";
 import { cdpError, FakeBrowser, MAIN, stateWith } from "./core-helpers.ts";
 
 function ctxOf(state: State, command: string, options: Record<string, unknown> = {}): Ctx {
@@ -280,6 +281,100 @@ describe("a tab Ardia lists without an address while it navigates", () => {
     const state = stateWith(listing(() => "https://example.com/", [{ targetId: "NEW", type: "page", url: "", title: "" }]));
     await state.refreshTargets();
     expect([...state.targetInfos.keys()]).toEqual(["TARGET"]);
+  });
+});
+
+describe("a popup the session's own input opened", () => {
+  const OPENER = { targetId: "TARGET", type: "page", url: "http://127.0.0.1/page.html", title: "Page" };
+  const POPUP = { targetId: "POPUP", type: "page", url: "http://127.0.0.1/new.html", title: "New Window" };
+
+  function listingPopup(): FakeBrowser {
+    return new FakeBrowser((method) => (method === "Target.getTargets" ? { targetInfos: [OPENER, POPUP] } : undefined));
+  }
+
+  async function sessionTab(browser: FakeBrowser): Promise<{ state: State; page: Page }> {
+    const state = stateWith(browser);
+    state.current = "TARGET";
+    state.opened.add("TARGET");
+    state.created.add("TARGET");
+    return { state, page: await state.page("TARGET") };
+  }
+
+  function click(page: Page): Promise<unknown> {
+    return page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 }, { inputEvent: true });
+  }
+
+  function popupOpens(state: State, opener = "TARGET"): void {
+    state.onEvent("Target.targetCreated", { targetInfo: { ...POPUP, openerId: opener } }, null);
+  }
+
+  function popupRow(state: State) {
+    return state.describeTabs().find((row) => row.targetId === "POPUP");
+  }
+
+  test("a click's popup is listed as opened by this session and still reported, and tab close closes it", async () => {
+    const browser = listingPopup();
+    const { state, page } = await sessionTab(browser);
+    await click(page);
+    popupOpens(state);
+    expect(popupRow(state)).toMatchObject({ openedBySession: true, openedBy: "s" });
+    expect(state.unrecordedCreated()).toContain("POPUP");
+    const tab = state.tabId("POPUP");
+    expect(state.drainSignals().lines).toEqual([`popup opened: tab ${tab} (New Window | http://127.0.0.1/new.html)`]);
+    const result = await dispatch(ctxOf(state, "tab"), "tab", ["close", tab]);
+    expect(result.data).toEqual({ closed: tab, targetId: "POPUP" });
+    expect(browser.sent.filter((entry) => entry.method === "Target.closeTarget").map((entry) => entry.params)).toEqual([{ targetId: "POPUP" }]);
+  });
+
+  test("a script's popup handle is owned, and a --close run hears of the new tab", async () => {
+    const { state, page } = await sessionTab(listingPopup());
+    const created: string[] = [];
+    state.onTabCreated.add((targetId) => created.push(targetId));
+    await click(page);
+    popupOpens(state);
+    const signal = state.signals.take("popup", "TARGET", 0);
+    expect(signal).not.toBeNull();
+    expect(signalData(state, signal as NonNullable<typeof signal>)).toMatchObject({ event: "popup", targetId: "POPUP", openedBySession: true });
+    expect(created).toEqual(["POPUP"]);
+  });
+
+  test("a popup the page opens without the session's input stays the user's", async () => {
+    const browser = listingPopup();
+    const { state, page } = await sessionTab(browser);
+    await page.send("Runtime.evaluate", { expression: "1" });
+    popupOpens(state);
+    expect(popupRow(state)).toMatchObject({ openedBySession: false, openedBy: null });
+    expect(state.drainSignals().lines).toEqual([`popup opened: tab ${state.tabId("POPUP")} (New Window | http://127.0.0.1/new.html)`]);
+    const error = await failure(dispatch(ctxOf(state, "tab"), "tab", ["close", state.tabId("POPUP")]));
+    expect(error.code).toBe("borrowed_tab");
+    expect(browser.methods()).not.toContain("Target.closeTarget");
+  });
+
+  test("input older than Chromium's user activation doesn't claim a popup, input within it does", async () => {
+    const { state } = await sessionTab(listingPopup());
+    state.inputAt.set("TARGET", monotonic() - POPUP_AFTER_INPUT - 1);
+    popupOpens(state);
+    expect(popupRow(state)?.openedBySession).toBe(false);
+    const late = await sessionTab(listingPopup());
+    late.state.inputAt.set("TARGET", monotonic() - POPUP_AFTER_INPUT + 1);
+    popupOpens(late.state);
+    expect(popupRow(late.state)?.openedBySession).toBe(true);
+  });
+
+  test("input on another tab doesn't claim the popup of a tab the session didn't touch", async () => {
+    const { state, page } = await sessionTab(listingPopup());
+    await click(page);
+    popupOpens(state, "USER-TAB");
+    expect(popupRow(state)?.openedBySession).toBe(false);
+  });
+
+  test("a closed popup takes its claim with it", async () => {
+    const { state, page } = await sessionTab(listingPopup());
+    await click(page);
+    popupOpens(state);
+    state.onEvent("Target.targetDestroyed", { targetId: "POPUP" }, null);
+    expect(state.opened.has("POPUP")).toBe(false);
+    expect(state.popups.has("POPUP")).toBe(false);
   });
 });
 

@@ -63,6 +63,7 @@ export const PAIR_TRIES = 5;
 export const PAIR_WAIT = 1.0;
 export const CLOSE_PAIR_TIMEOUT = 2.0;
 export const TOUCH_AFTER = 3600;
+export const POPUP_AFTER_INPUT = 5.0;
 const ENDED_SESSIONS_KEPT = 64;
 
 function rememberEnded(ended: Set<string>, session: string): void {
@@ -236,6 +237,8 @@ export class State extends Refs implements temptabs.TempTabState {
   readonly registry: Registry;
   readonly appTabs = new Map<string, string>();
   readonly usedAt = new Map<string, number>();
+  readonly inputAt = new Map<string, number>();
+  readonly popups = new Set<string>();
   readonly appGenerations = new Map<string, unknown>();
   readonly onTabCreated = new Set<(targetId: string) => void>();
   readonly opened = new Set<string>();
@@ -504,6 +507,8 @@ export class State extends Refs implements temptabs.TempTabState {
 
   forgetTarget(targetId: string): void {
     this.usedAt.delete(targetId);
+    this.inputAt.delete(targetId);
+    this.popups.delete(targetId);
     const page = this.pages.get(targetId);
     const lastUrl = page?.url || String(this.targetInfos.get(targetId)?.["url"] ?? "");
     const window = this.tabWindows.get(targetId) ?? null;
@@ -841,7 +846,24 @@ export class State extends Refs implements temptabs.TempTabState {
     }
     const opener = info["openerId"];
     if (typeof opener !== "string" || !opener || this.created.has(targetId) || this.openingTabs.has(targetId)) return;
+    if (this.openedByInput(opener)) this.adoptPopup(targetId);
     this.signals.note({ kind: "popup", key, target: targetId, source: opener, url, title, quiet: !this.ownsTarget(opener) });
+  }
+
+  openedByInput(opener: string): boolean {
+    const at = this.inputAt.get(opener);
+    return at !== undefined && monotonic() - at <= POPUP_AFTER_INPUT;
+  }
+
+  adoptPopup(targetId: string): void {
+    this.popups.add(targetId);
+    this.opened.add(targetId);
+    this.created.add(targetId);
+    this.registry.noteOpened(this.instance, targetId);
+    this.tabId(targetId);
+    this.noteTabCreated(targetId);
+    this.pairOpenedLater(targetId);
+    flag("popup_adopted", true);
   }
 
   noteClosedTab(targetId: string): void {
@@ -910,7 +932,7 @@ export class State extends Refs implements temptabs.TempTabState {
       const title = oneLine(shownTitle(named, address), SIGNAL_TITLE);
       const shown = [title, url].filter((part) => part && part !== "about:blank").join(" | ");
       if (!live) return `popup opened and closed again${shown ? ` (${shown})` : ""}`;
-      if (this.created.has(signal.target)) return null;
+      if (this.created.has(signal.target) && !this.popups.has(signal.target)) return null;
       return `popup opened: tab ${this.tabId(signal.target)}${shown ? ` (${shown})` : ""}`;
     }
     if (signal.kind === "download") {
@@ -951,6 +973,10 @@ export class State extends Refs implements temptabs.TempTabState {
 
   noteUsed(targetId: string): void {
     this.usedAt.set(targetId, monotonic());
+  }
+
+  noteInput(targetId: string): void {
+    this.inputAt.set(targetId, monotonic());
   }
 
   async page(target: string | null = null, forDialog = false): Promise<Page> {

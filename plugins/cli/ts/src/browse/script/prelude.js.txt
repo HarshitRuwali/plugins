@@ -1308,7 +1308,7 @@
     };
     const eventValue = (facts) => {
       const given = plainObject(facts) ? facts : {};
-      if (given.event === "popup") return makePageHandle({ targetId: given.targetId, tabId: given.tabId, url: given.url, openedBySession: false }, false);
+      if (given.event === "popup") return makePageHandle({ targetId: given.targetId, tabId: given.tabId, url: given.url, openedBySession: given.openedBySession === true }, false);
       if (given.event === "download") {
         return Object.freeze({
           filename: String(given.filename ?? ""),
