@@ -8,7 +8,7 @@ import "./libc-loaded.ts";
 import { browserRunning } from "../src/browser-process.ts";
 import { installedDataDir, NOT_REACHABLE } from "../src/control.ts";
 import { BrowseError } from "../src/browse/errors.ts";
-import { DIR_NAME, openBrowseDir } from "../src/browse/session.ts";
+import { browseRoot, DIR_NAME, openBrowseDir } from "../src/browse/session.ts";
 import { LINUX } from "../src/paths.ts";
 import { closeDir } from "../src/privatefs.ts";
 
@@ -79,7 +79,7 @@ describe("the default data folder is created when missing", () => {
   test("a fresh HOME gets a private data folder and Browse folder, even with a permissive umask", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       expect(root.startsWith(home)).toBe(true);
       expect(fs.existsSync(root)).toBe(false);
       withUmask(0, () => opened(root));
@@ -93,7 +93,7 @@ describe("the default data folder is created when missing", () => {
       const home = freshHome();
       const configHome = path.join(home, "other", "config");
       withEnv({ HOME: home, [variable]: configHome }, () => {
-        const root = installedDataDir();
+        const root = browseRoot(undefined);
         expect(root).toBe(path.join(configHome, "ardia"));
         withUmask(0, () => opened(root));
         for (const created of [path.join(home, "other"), configHome, root, path.join(root, DIR_NAME)]) expect(mode(created)).toBe(0o700);
@@ -104,7 +104,7 @@ describe("the default data folder is created when missing", () => {
   test("an existing data folder is used as it is", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       fs.mkdirSync(root, { recursive: true });
       fs.chmodSync(root, 0o755);
       opened(root);
@@ -116,7 +116,7 @@ describe("the default data folder is created when missing", () => {
   test("opening twice reuses what the first open created", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       opened(root);
       fs.writeFileSync(path.join(root, DIR_NAME, "kept"), "");
       opened(root);
@@ -131,7 +131,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     const target = path.join(home, "target");
     fs.mkdirSync(target, { mode: 0o700 });
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       fs.mkdirSync(path.dirname(root), { recursive: true });
       fs.symlinkSync(target, root);
       const error = refusal(root);
@@ -146,7 +146,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     const home = freshHome();
     const target = path.join(home, "nowhere");
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       fs.mkdirSync(path.dirname(root), { recursive: true });
       fs.symlinkSync(target, root);
       const error = refusal(root);
@@ -159,7 +159,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
   test("a file in its place is refused", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const root = installedDataDir();
+      const root = browseRoot(undefined);
       fs.mkdirSync(path.dirname(root), { recursive: true });
       fs.writeFileSync(root, "");
       const error = refusal(root);
@@ -174,7 +174,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     fs.mkdirSync(locked, { mode: 0o500 });
     try {
       withEnv({ HOME: home, XDG_CONFIG_HOME: locked }, () => {
-        const root = installedDataDir();
+        const root = browseRoot(undefined);
         const error = refusal(root);
         expect(error.fallback).toBe("unsafe_path");
         expect(error.exit).toBe(1);
@@ -194,7 +194,7 @@ describe("an unsafe or unusable default data folder is still refused", () => {
     try {
       for (const variable of ["XDG_CONFIG_HOME", "ARDIA_CONFIG_HOME"] as const) {
         withEnv({ HOME: home, [variable]: "cfg" }, () => {
-          const root = installedDataDir();
+          const root = browseRoot(undefined);
           expect(path.isAbsolute(root)).toBe(false);
           const error = refusal(root);
           expect(error.fallback).toBe("unsafe_path");
@@ -210,13 +210,29 @@ describe("an unsafe or unusable default data folder is still refused", () => {
   test("a named data folder that doesn't exist is refused, not created", () => {
     const home = freshHome();
     withEnv({ HOME: home }, () => {
-      const named = path.join(home, "typo");
+      const named = browseRoot(path.join(home, "typo"));
+      expect(named).toBe(path.join(home, "typo"));
       const error = refusal(named);
       expect(error.fallback).toBe("unsafe_path");
       expect(error.text).toBe(`${named} doesn't exist`);
       expect(fs.existsSync(named)).toBe(false);
       expect(fs.existsSync(installedDataDir())).toBe(false);
     });
+  });
+
+  test("a data folder named by --data-dir or ARDIA_DATA_DIR is refused even when it is the default path", () => {
+    for (const how of ["flag", "env"] as const) {
+      const home = freshHome();
+      const installed = withEnv({ HOME: home }, () => installedDataDir());
+      withEnv(how === "env" ? { HOME: home, ARDIA_DATA_DIR: installed } : { HOME: home }, () => {
+        const root = browseRoot(how === "flag" ? installed : undefined);
+        expect(root).toBe(installed);
+        const error = refusal(root);
+        expect(error.fallback).toBe("unsafe_path");
+        expect(error.text).toBe(`${root} doesn't exist`);
+        expect(fs.existsSync(root)).toBe(false);
+      });
+    }
   });
 });
 

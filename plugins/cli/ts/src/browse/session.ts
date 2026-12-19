@@ -4,7 +4,7 @@ import { existsSync, constants as fsConstants, lstatSync, mkdirSync, readFileSyn
 import { readPrivateJson, writePrivateJson } from "./paths.ts";
 import { constants } from "node:os";
 import { isAbsolute } from "node:path";
-import { installedDataDir } from "../control.ts";
+import { installedDataDir, namedDataRoot } from "../control.ts";
 import { codeOf, errnoOf, join, uid } from "../paths.ts";
 import { close, type Dir, O_CREAT, O_RDONLY, O_RDWR, openPrivate, openPrivateFile, PathError, readPrivate } from "../privatefs.ts";
 import { BrowseError, PythonCrash } from "./errors.ts";
@@ -78,11 +78,21 @@ function createRoot(root: string): string | undefined {
   }
 }
 
+const creatableRoots = new Set<string>();
+
+export function browseRoot(dataDir: string | undefined): string {
+  const named = namedDataRoot(dataDir);
+  if (named !== undefined) return named;
+  const installed = installedDataDir();
+  if (isAbsolute(installed)) creatableRoots.add(installed);
+  return installed;
+}
+
 export function openBrowseDir(root: string): Dir {
   try {
     return openOrRefuse(root);
   } catch (error) {
-    if (!(error instanceof BrowseError) || root !== installedDataDir() || !isAbsolute(root)) throw error;
+    if (!(error instanceof BrowseError) || !creatableRoots.has(root)) throw error;
   }
   return openOrRefuse(root, createRoot(root));
 }

@@ -2,12 +2,13 @@ import { buildStamp } from "../version.ts";
 import { builtinCrash } from "./errors.ts";
 import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
-import { dataRoot, installedDataDir } from "../control.ts";
+import { installedDataDir } from "../control.ts";
 import { LINUX } from "../paths.ts";
 import { EndpointError, type EnvEndpoint, envEndpoint } from "./endpoint.ts";
 import type { JsonObject, Value } from "../json.ts";
 import { checkName, type Found, pythonInt, truthy, Usage } from "./args.ts";
 import { DEFAULT_TIMEOUT_MS } from "./limits.ts";
+import { browseRoot } from "./session.ts";
 import { parseQsl, urlsplit } from "../util/url.ts";
 import { TypedError } from "../util/exceptions.ts";
 
@@ -181,7 +182,7 @@ export function urlsWithSecrets(ws: string | undefined): string[] {
 }
 
 export function rootOf(endpoint: Endpoint): string {
-  return dataRoot(endpoint.dataDir);
+  return browseRoot(endpoint.dataDir);
 }
 
 export function wsKey(url: string): string {
