@@ -253,7 +253,10 @@ mouse position, so a humanized path starts where the last one ended. `ardia brow
 
 - Everything lives in `<data dir>/Browse/` (`--data-dir`, else `$ARDIA_DATA_DIR`, else the installed app's, with
   `--port` and `--ws` too). The folder is created 0700 and must be a real folder the
-  user owns (`O_NOFOLLOW`, checked by `fstat`); every file in it is opened relative to it.
+  user owns (`O_NOFOLLOW`, checked by `fstat`); every file in it is opened relative to it. When the installed app's
+  data dir doesn't exist yet (a fresh account, or a config home the app has never used), it is created 0700 too, so
+  `browse` reports whether Ardia is running like `call` does. Any other data dir (one named by `--data-dir` or
+  `$ARDIA_DATA_DIR`, or a relative config home) is never created.
 - A session's files are named by `sha256(namespace, endpoint, session)`, never by the session name, which must match
   `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`: `<key>.lock`, `<key>.sock`, `<key>.json` (session name, pid) and `<key>.log`
   (the daemon's redacted stderr). The socket is bound and connected by a relative name after `fchdir` into the
@@ -2176,7 +2179,7 @@ the daemon gives none:
 |---|---|
 | `usage_error` | an option or flag the client can't read (`--max-output lots`, a value flag with no value) |
 | `invalid_name` | a session name or namespace that isn't 1 to 64 letters, digits, `.`, `_` or `-` |
-| `unsafe_path` | the data dir or its `Browse` folder is missing, a link, another user's or not private |
+| `unsafe_path` | a named data dir is missing, the installed app's can't be created, or the data dir or its `Browse` folder is a link, another user's or not private |
 | `socket_refused` | the session socket isn't a socket of yours with mode 0600, or another user serves it |
 | `daemon_unreachable` | the daemon closed the connection, didn't take the command, or didn't start |
 | `daemon_timeout` | the daemon didn't answer a read in time (a mutating step answers `outcome_unknown`) |

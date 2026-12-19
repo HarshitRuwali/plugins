@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, constants as fsConstants, lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
+import { existsSync, constants as fsConstants, lstatSync, mkdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import { readPrivateJson, writePrivateJson } from "./paths.ts";
 import { constants } from "node:os";
+import { isAbsolute } from "node:path";
+import { installedDataDir } from "../control.ts";
 import { codeOf, errnoOf, join, uid } from "../paths.ts";
 import { close, type Dir, O_CREAT, O_RDONLY, O_RDWR, openPrivate, openPrivateFile, PathError, readPrivate } from "../privatefs.ts";
 import { BrowseError, PythonCrash } from "./errors.ts";
@@ -21,12 +23,17 @@ export function osFailure(error: unknown): PythonCrash {
   return new PythonCrash(osCrash(errno), `${pythonOsError(errno)}: [Errno ${errno}] ${strerror(errno)}`);
 }
 
-function rootRefusal(root: string): BrowseError | undefined {
+function missingRoot(root: string, creationFailure: string | undefined): BrowseError {
+  const why = creationFailure === undefined ? "" : `, and creating it failed (${creationFailure})`;
+  return new BrowseError(`${root} doesn't exist${why}`, 1, undefined, "unsafe_path");
+}
+
+function rootRefusal(root: string, creationFailure: string | undefined): BrowseError | undefined {
   let info: Stats;
   try {
     info = lstatSync(root);
   } catch (error) {
-    if (errnoOf(error) === ENOENT) return new BrowseError(`${root} doesn't exist`, 1, undefined, "unsafe_path");
+    if (errnoOf(error) === ENOENT) return missingRoot(root, creationFailure);
     if (errnoOf(error) === ENOTDIR) return new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
     throw osFailure(error);
   }
@@ -50,16 +57,34 @@ function browseRefusal(root: string): BrowseError | undefined {
   return undefined;
 }
 
-export function openBrowseDir(root: string): Dir {
+function openOrRefuse(root: string, creationFailure?: string): Dir {
   try {
     return openPrivate(root, [DIR_NAME], true);
   } catch (error) {
     if (!(error instanceof PathError)) {
-      if (codeOf(error) === "ENOENT") throw new BrowseError(`${root} doesn't exist`, 1, undefined, "unsafe_path");
+      if (codeOf(error) === "ENOENT") throw missingRoot(root, creationFailure);
       throw osFailure(error);
     }
-    throw rootRefusal(root) ?? browseRefusal(root) ?? new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
+    throw rootRefusal(root, creationFailure) ?? browseRefusal(root) ?? new BrowseError(`${root} is a symbolic link or not a folder`, 1, undefined, "unsafe_path");
   }
+}
+
+function createRoot(root: string): string | undefined {
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    return undefined;
+  } catch (error) {
+    return strerror(errnoOf(error));
+  }
+}
+
+export function openBrowseDir(root: string): Dir {
+  try {
+    return openOrRefuse(root);
+  } catch (error) {
+    if (!(error instanceof BrowseError) || root !== installedDataDir() || !isAbsolute(root)) throw error;
+  }
+  return openOrRefuse(root, createRoot(root));
 }
 
 export function checkSocket(dir: Dir, name: string): void {
