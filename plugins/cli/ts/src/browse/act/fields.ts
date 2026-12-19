@@ -963,10 +963,20 @@ function notSelectable(element: Element): BrowseError {
 }
 
 const COMBOBOXES_INSIDE = `(el) => {
+  const up = (node) => node.parentElement || (node.parentNode && node.parentNode.host) || null;
   const hiddenWithin = (node) => {
-    for (let at = node; at && at !== el; at = at.parentElement) if (at.getAttribute("aria-hidden") === "true") return true;
+    for (let at = node; at && at !== el; at = up(at)) if (at.getAttribute("aria-hidden") === "true") return true;
     return false;
   };
+  const holds = (outer, inner) => {
+    for (let at = up(inner); at; at = up(at)) if (at === outer) return true;
+    return false;
+  };
+  const tucked = (node) => {
+    const box = node.getBoundingClientRect();
+    return getComputedStyle(node).opacity === "0" || box.width <= 1 || box.height <= 1;
+  };
+  const named = (node) => /[\\p{L}\\p{N}]/u.test((node.innerText || "") + (node.getAttribute("aria-label") || "")) || node.hasAttribute("aria-labelledby");
   const found = [];
   const walk = (root) => {
     for (const node of root.querySelectorAll("*")) {
@@ -976,11 +986,11 @@ const COMBOBOXES_INSIDE = `(el) => {
   };
   if (el.shadowRoot) walk(el.shadowRoot);
   walk(el);
-  const part = (node) => node.tabIndex < 0 && (node.tagName === "SELECT" ||
-    ardiaBrowse.comboKind(node) === "button" && (node.getAttribute("role") || "").toLowerCase() !== "combobox" && !/[\\p{L}\\p{N}]/u.test(node.innerText || ""));
+  const part = (node) => node.tabIndex < 0 && (node.tagName === "SELECT" ? tucked(node) :
+    ardiaBrowse.comboKind(node) === "button" && (node.getAttribute("role") || "").toLowerCase() !== "combobox" && !named(node));
   const widgets = found.filter((node) => !part(node));
   const kept = widgets.length > 0 ? widgets : found;
-  return kept.filter((node) => !kept.some((other) => other !== node && node.contains(other)));
+  return kept.filter((node) => !kept.some((other) => other !== node && holds(node, other)));
 }`;
 
 const COMBOBOX_NAMES = `(...nodes) => nodes.map((node) => {

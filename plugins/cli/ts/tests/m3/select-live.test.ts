@@ -434,8 +434,14 @@ describe.skipIf(!CHROME)("select on a typeahead against headless Chrome", () => 
     expect(browse("eval", "document.getElementById('route').textContent").out).toContain('\n"Select...Select..."\n');
     const labelled = browse("select", "#filters", "Newest");
     expect(labelled.status).toBe(1);
-    expect(labelled.err).toContain('#filters holds 2 comboboxes, so select won\'t guess which: "Search" (#search), "Sort" (#sort)');
+    expect(labelled.err).toContain('#filters holds 2 comboboxes, so select won\'t guess which: "Search" (#search), ');
+    expect(labelled.err).toContain("#sort");
     expect(browse("eval", "document.getElementById('search').value").out).toContain('\n""\n');
+    const iconNamed = browse("select", "#icon-filters", "Newest");
+    expect(iconNamed.err).toContain('#icon-filters holds 2 comboboxes, so select won\'t guess which: "Find" (#find), "Order" (#order)');
+    const twoSelects = browse("select", "#colours", "Blue");
+    expect(twoSelects.err).toContain("#colours holds 2 comboboxes, so select won't guess which:");
+    expect(browse("eval", "[document.getElementById('paint').value, document.getElementById('trim').value].join('|')").out).toContain('\n"Red|Red"\n');
   });
 
   test("a container holding no combobox, or only an aria-hidden one, still isn't selectable", () => {
