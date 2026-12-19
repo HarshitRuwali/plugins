@@ -17,7 +17,7 @@ const PROGRAM = process.env.ARDIA_TS_CLI ?? path.join(TS, "dist", "ardia-ts");
 const VARIABLES = ["HOME", "XDG_CONFIG_HOME", "ARDIA_CONFIG_HOME", "XDG_DATA_HOME", "ARDIA_DATA_DIR"] as const;
 type Env = Partial<Record<(typeof VARIABLES)[number], string>>;
 
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "browse-root-")));
+const scratch = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "brc-")));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 let counter = 0;
 
