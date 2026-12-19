@@ -399,6 +399,15 @@ describe.skipIf(!CHROME)("select on a typeahead against headless Chrome", () => 
     expect(browse("open", `data:text/html,${encodeURIComponent(CONTAINERS)}`).status).toBe(0);
     expect(browse("select", "#fruit-wrap", "Cherry").status).toBe(0);
     expect(browse("eval", "document.getElementById('fruit').value").out).toContain('\n"Cherry"\n');
+    expect(browse("select", "#fruit-wrap", "--index", "1").status).toBe(0);
+    expect(browse("eval", "document.getElementById('fruit').value").out).toContain('\n"Banana"\n');
+  });
+
+  test("a <select> kept out of the tab order behind a custom combobox doesn't count", () => {
+    expect(browse("open", `data:text/html,${encodeURIComponent(CONTAINERS)}`).status).toBe(0);
+    const picked = browse("select", "#size-picker", "Large");
+    expect(picked.status).toBe(0);
+    expect(browse("eval", "document.getElementById('size-button').textContent").out).toContain('\n"Large"\n');
   });
 
   test("a combobox wrapper around its own input counts once, and the input takes the text", () => {
@@ -423,6 +432,10 @@ describe.skipIf(!CHROME)("select on a typeahead against headless Chrome", () => 
     expect(refused.err).toContain("#route holds 2 comboboxes, so select won't guess which: #react-select-3-input, #react-select-4-input");
     expect(refused.err).toContain("(ambiguous)");
     expect(browse("eval", "document.getElementById('route').textContent").out).toContain('\n"Select...Select..."\n');
+    const labelled = browse("select", "#filters", "Newest");
+    expect(labelled.status).toBe(1);
+    expect(labelled.err).toContain('#filters holds 2 comboboxes, so select won\'t guess which: "Search" (#search), "Sort" (#sort)');
+    expect(browse("eval", "document.getElementById('search').value").out).toContain('\n""\n');
   });
 
   test("a container holding no combobox, or only an aria-hidden one, still isn't selectable", () => {

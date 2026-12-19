@@ -976,10 +976,11 @@ const COMBOBOXES_INSIDE = `(el) => {
   };
   if (el.shadowRoot) walk(el.shadowRoot);
   walk(el);
-  const fields = found.filter((node) => !found.some((other) => other !== node && node.contains(other)));
-  const toggle = (node) => ardiaBrowse.comboKind(node) === "button" && (node.getAttribute("role") || "").toLowerCase() !== "combobox" && node.tabIndex < 0;
-  const widgets = fields.filter((node) => !toggle(node));
-  return widgets.length > 0 ? widgets : fields;
+  const part = (node) => node.tabIndex < 0 && (node.tagName === "SELECT" ||
+    ardiaBrowse.comboKind(node) === "button" && (node.getAttribute("role") || "").toLowerCase() !== "combobox" && !/[\\p{L}\\p{N}]/u.test(node.innerText || ""));
+  const widgets = found.filter((node) => !part(node));
+  const kept = widgets.length > 0 ? widgets : found;
+  return kept.filter((node) => !kept.some((other) => other !== node && node.contains(other)));
 }`;
 
 const COMBOBOX_NAMES = `(...nodes) => nodes.map((node) => {

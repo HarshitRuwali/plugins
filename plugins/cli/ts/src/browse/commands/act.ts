@@ -746,8 +746,9 @@ async function cmdSelect(ctx: Ctx, argv: string[]): Promise<Result> {
   if (indexes.length > 0 && args.length > 1) throw new Usage("select takes option values or --index, not both");
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   if (indexes.length === 0) return selectIn(ctx, page, element, args[0] as string, args.slice(1), humanizing(ctx, options));
-  await requireOptionsAt(page, element, args[0] as string, indexes);
-  const [selected, report] = await observe(ctx, page, () => selectAt(page, element, indexes, args[0] as string));
+  const [target] = await selectable(page, element);
+  await requireOptionsAt(page, target, args[0] as string, indexes);
+  const [selected, report] = await observe(ctx, page, () => selectAt(page, target, indexes, args[0] as string));
   return attach(new Result({ selected, index: indexes }), report);
 }
 

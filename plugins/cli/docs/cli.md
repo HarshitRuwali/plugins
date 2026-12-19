@@ -526,9 +526,10 @@ for, and with `--within` the position counts in that container's own `<select>`.
 both; a script's
 `page.select(sel, { index })` passes it through the same way. `select` on a combobox picks from its suggestions per value: a typeahead or chip input is filled with the value, a
 button that opens a listbox is clicked, an input with a `<datalist>` takes the matching entry. A target that is none of
-these but holds one visible `<select>` or combobox, like a react-select container, picks from that one (telemetry
-`select_inner_combobox`); a popup button outside the tab order counts as part of the field it opens, and a target
-holding two or more fails with `ambiguous` and names each. Options come only from
+these but holds one visible `<select>` or combobox, like a react-select or MUI Autocomplete container, is treated as
+that field, for `--index` too (telemetry `select_inner_combobox`). A textless popup button or a `<select>` outside the tab
+order counts as part of the widget beside it, and a wrapper around a field counts once; a target holding two or more
+fails with `ambiguous` and names them. Options come only from
 a popup the field owns (`aria-controls`, `aria-owns`, `aria-activedescendant`) or one inside the field's component
 (the nearest ancestor holding a listbox and no other control, where a control is a field, a combobox or a button with
 `aria-haspopup`, and whose lists no other control owns); anything else refuses (`no_fresh_suggestions`), names the

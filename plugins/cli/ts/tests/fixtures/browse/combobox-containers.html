@@ -20,7 +20,7 @@
 <div class="box" id="assignee">
   <div class="control">
     <input id="assignee-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Assignee">
-    <button class="toggle" id="assignee-toggle" type="button" tabindex="-1" aria-haspopup="listbox" aria-expanded="false">v</button>
+    <button class="toggle" id="assignee-toggle" type="button" tabindex="-1" aria-haspopup="listbox" aria-expanded="false">&#9662;</button>
   </div>
   <div class="menu" id="assignee-list" role="listbox" hidden>
     <div role="option">Wade Cooper</div><div role="option">Devon Webb</div><div role="option">Tom Cook</div>
@@ -30,6 +30,8 @@
 <div class="box" id="route"><div id="from" data-options="NCR|Haryana"></div><div id="to" data-options="NCR|Haryana"></div></div>
 <div class="box" id="city"><div role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-owns="city-list"><input id="city-input" aria-autocomplete="list" aria-controls="city-list" aria-label="City"></div><div class="menu" id="city-list" role="listbox" hidden><div role="option">Paris</div><div role="option">Pune</div><div role="option">Porto</div></div></div>
 <div class="box" id="tags"><select id="tags-native" style="display:none"><option>Red</option><option>Blue</option></select><div id="tags-widget" data-options="Red|Blue|Green"></div></div>
+<div class="box" id="size-picker"><select id="size-native" tabindex="-98" style="position:absolute;opacity:0;width:.5px"><option>Small</option><option>Large</option></select><button id="size-button" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="size-list">Small</button><div class="menu" id="size-list" role="listbox" hidden><div role="option">Small</div><div role="option">Large</div></div></div>
+<div class="box" id="filters"><input id="search" aria-autocomplete="list" aria-label="Search"><div id="sort" aria-haspopup="listbox">Sort</div></div>
 <div class="box" id="ghost-only"><div aria-hidden="true"><input id="ghost" role="combobox" aria-autocomplete="list"></div><span>Not a field</span></div>
 <div class="box" id="plain"><p>Just text</p><input id="plain-text" type="text"></div>
 <script>
@@ -101,6 +103,21 @@
     if (!row) return;
     city.value = row.textContent;
     cityOpen(false);
+  });
+
+  const sizeButton = document.getElementById("size-button");
+  const sizeList = document.getElementById("size-list");
+  sizeButton.addEventListener("click", () => {
+    sizeList.hidden = !sizeList.hidden;
+    sizeButton.setAttribute("aria-expanded", String(!sizeList.hidden));
+  });
+  sizeList.addEventListener("click", (event) => {
+    const row = event.target.closest("[role=option]");
+    if (!row) return;
+    sizeButton.textContent = row.textContent;
+    document.getElementById("size-native").value = row.textContent;
+    sizeList.hidden = true;
+    sizeButton.setAttribute("aria-expanded", "false");
   });
 
   const assignee = document.getElementById("assignee-input");
