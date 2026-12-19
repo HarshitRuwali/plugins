@@ -348,6 +348,7 @@ describe("Wave 4 fused fillBatchField", () => {
         return {};
       },
       call: async (expr: string, args: unknown[] = []) => {
+        if (expr.includes("whole = el.value.length")) return { holdsFocus: focused, whole: false, counts: { ...counts } };
         if (expr.includes("overlay: true")) {
           if (options.throwUnknownOnPostFocus) throw new OutcomeUnknown("focus probe", "timed out");
           const initialText = typeof args[1] === "string" ? args[1] : "";

@@ -13,6 +13,8 @@ export const PRECISION_FLAGS: ReadonlySet<string> = new Set([
   "action_landed_settle_lost",
   "fill_final_key",
   "fill_focus_moved",
+  "fill_page_emptied",
+  "fill_field_removed",
   "dialog_cleanup_unconfirmed",
   "fill_followed_focus",
   "fill_readback_mismatch",

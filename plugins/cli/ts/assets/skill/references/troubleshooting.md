@@ -176,6 +176,7 @@ next line is `remedy: <command>` (`--json`: `remedy`): run it. Other codes are t
 | `outcome_unknown` | the connection dropped mid-action; check the page before retrying | `ardia browse snapshot -i` |
 | `outside_viewport` | the element is outside the visible page | `ardia browse screenshot --annotate` |
 | `page_busy` | the page's script kept the tab busy | `ardia browse screenshot` |
+| `page_emptied` | the page's content went away mid-action, which usually means its own script failed | `ardia browse reload` |
 | `policy_refused` | this Ardia keeps the ardia command away from a DevTools method; the message says whether Ardia 0.2.49 or later allows it or Ardia blocks it on purpose |  |
 | `profile_busy` | another command is saving or deleting that profile; try again when it's done |  |
 | `ref_drifted` | the ref now points at an element with another role or name, so nothing was done | `ardia browse snapshot -i` |

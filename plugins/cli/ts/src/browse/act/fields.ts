@@ -117,7 +117,7 @@ export async function typeInto(page: Page, element: Element, text: string, human
   await expectInput(page, element.frame, () => input.gesture("type", () => keyboard.typeText(text, humanize)), { keydown: count, keyup: count }, "The typing", element);
 }
 
-export async function clearField(page: Page, element: Element, humanize: boolean): Promise<void> {
+export async function clearField(page: Page, element: Element, humanize: boolean, replacing = false): Promise<void> {
   if (!(await info(page, element))["value"]) return;
   const input = inputOf(page);
   const guarded = (combo: string) => async () => {
@@ -125,6 +125,7 @@ export async function clearField(page: Page, element: Element, humanize: boolean
     await input.pressCombo(combo, humanize, false, false, false);
   };
   await expectInput(page, element.frame, () => input.gesture("clear", guarded("Meta+a")), { keydown: 2 }, "Select all", element);
+  if (replacing && (await selectedWhole(page, element))["whole"] === true) return;
   await expectInput(page, element.frame, () => input.gesture("clear", guarded("Backspace")), { keydown: 1 }, "Backspace", element);
   const held = await editableText(page, element);
   if (held["text"]) throw new BrowseError(`Couldn't clear ${element.label}; it still holds text`);
@@ -261,7 +262,7 @@ async function fillStandard(
   secret = await latchSecret(page, element, secret);
   if (secret) markSecret(page.state, page, given.frame, loader, given.backendId);
   try {
-    await clearField(page, element, humanize);
+    await clearField(page, element, humanize, text !== "");
     if (text && insertsAtOnce(facts, humanize, guard)) await insertThenFinalKey(page, element, text);
     else if (text) await typeInto(page, element, text, humanize, guard);
     const rb = text ? await readBackAfterFill(page, element, text, facts, secret) : null;
@@ -380,7 +381,95 @@ function primedTextInserted(page: Page, frame: string | null, text: string, read
   };
 }
 
-function throwMovedFocus(element: Element, typed: string): never {
+const BATCH_AFTER_SELECT = `(el) => {
+  let holdsFocus = false;
+  try { holdsFocus = Boolean((${HOLDS_FOCUS})(el)); } catch {}
+  let whole = false;
+  try { whole = el.value.length > 0 && el.selectionStart === 0 && el.selectionEnd === el.value.length; } catch {}
+  return { holdsFocus, whole, counts: (${ACTIONS_INPUT_WATCH})() };
+}`;
+
+async function selectedWhole(page: Page, element: Element): Promise<Record<string, unknown>> {
+  const selected = asRecord(await page.call(BATCH_AFTER_SELECT, [element], { frame: element.frame }));
+  if (selected["holdsFocus"] !== true) await throwMovedFocus(page, element, "");
+  if (selected["whole"] === true) flag("fill_typed_over_selection", true);
+  return selected;
+}
+
+export const FIELD_GONE = `(el) => {
+  if (el.isConnected) return null;
+  const doc = el.ownerDocument;
+  const SKIPPED = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/i;
+  const SHOWN = /^(INPUT|SELECT|TEXTAREA|BUTTON|A|IFRAME|IMG|VIDEO|CANVAS|SVG|EMBED|OBJECT)$/i;
+  const visible = (node) => {
+    try {
+      return !node.checkVisibility || node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    } catch (error) {
+      return true;
+    }
+  };
+  const boxed = (node) => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  const pending = doc.body ? [doc.body] : [];
+  for (let seen = 0; pending.length > 0; seen++) {
+    if (seen > 50000) return { emptied: false };
+    const node = pending.pop();
+    if (node.nodeType === 3) {
+      const owner = node.parentElement || (node.parentNode && node.parentNode.host);
+      if (!node.data.trim() || !owner || !visible(owner)) continue;
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      if (range.getClientRects().length > 0) return { emptied: false };
+      continue;
+    }
+    if (node.nodeType === 1) {
+      if (SKIPPED.test(node.tagName)) continue;
+      if (SHOWN.test(node.tagName) && visible(node) && boxed(node)) return { emptied: false };
+      if (node.shadowRoot) pending.push(node.shadowRoot);
+    } else if (node.nodeType !== 11) {
+      continue;
+    }
+    for (const child of node.childNodes) pending.push(child);
+  }
+  return { emptied: true };
+}`;
+
+async function fieldGone(page: Page, element: Element): Promise<{ emptied: boolean } | null> {
+  let gone: unknown;
+  try {
+    gone = await page.call(FIELD_GONE, [element], { frame: element.frame, read: true });
+  } catch (error) {
+    if (error instanceof BrowseError && !(error instanceof ConnectionLost)) return null;
+    throw error;
+  }
+  return gone !== null && typeof gone === "object" ? { emptied: asRecord(gone)["emptied"] === true } : null;
+}
+
+async function throwMovedFocus(page: Page, element: Element, typed: string): Promise<never> {
+  const gone = await fieldGone(page, element);
+  const sent = Array.from(typed).length;
+  const when = typed ? "before the last keystroke" : "before any text was sent";
+  const outcome = typed ? "the last keystroke wasn't sent, and the text before it went to a field that is gone" : "nothing was typed";
+  if (gone?.emptied) {
+    flag("fill_page_emptied", true);
+    throw new BrowseError(
+      `${element.label} left the page ${when}, and the page's content went with it (nothing is shown on it now, which usually means ` +
+        `the page's own script failed: \`ardia browse errors\` shows what it threw), so ${outcome}. Reload the page, then try again`,
+      { sent },
+      "page_emptied",
+    );
+  }
+  if (gone !== null) {
+    flag("fill_field_removed", true);
+    throw new BrowseError(
+      `${element.label} was removed from the page ${when} (the page redrew it or took it away), so ${outcome}. ` +
+        "Find it again (snapshot -i) and try again",
+      { sent },
+      "target_replaced",
+    );
+  }
   flag("fill_focus_moved", true);
   if (!typed) {
     throw new BrowseError(
@@ -448,7 +537,7 @@ async function fillPlainFast(
     secret = await latchSecret(page, element, secret);
     if (secret) markSecret(page.state, page, given.frame, loader, given.backendId);
     try {
-      await clearField(page, element, false);
+      await clearField(page, element, false, text !== "");
       if (text && insertsAtOnce(facts, false, null)) await insertThenFinalKey(page, element, text);
       else if (text) await typeInto(page, element, text, false, null);
       const rb = text ? await readBackAfterFill(page, element, text, facts, secret) : null;
@@ -463,7 +552,7 @@ async function fillPlainFast(
   if (secret) markSecret(page.state, page, given.frame, loader, given.backendId);
   try {
   const needsFocus = Boolean(probe["hasValue"]) || Boolean(text);
-  if (needsFocus && probe["holdsFocus"] !== true) throwMovedFocus(given, "");
+  if (needsFocus && probe["holdsFocus"] !== true) await throwMovedFocus(page, given, "");
   let primed = asRecord(probe["counts"]) as Counts;
   let textReady = probe["textReady"] === true;
   const input = inputOf(page);
@@ -482,25 +571,31 @@ async function fillPlainFast(
       given,
       primed,
     );
-    await expectInput(
-      page,
-      given.frame,
-      () =>
-        input.gesture("clear", async () => {
-          await refuseMovedFocus(page, given, "");
-          await input.pressCombo("Backspace", false, false, false, false);
-        }),
-      { keydown: 1 },
-      "Backspace",
-      given,
-    );
-    const afterClear = asRecord(await page.call(BATCH_AFTER_CLEAR, [given, firstChunk], { frame: given.frame }));
-    const held = asRecord(afterClear["held"]);
-    if (held["text"]) throw new BrowseError(`Couldn't clear ${given.label}; it still holds text`);
-    if (held["chrome"]) flag("fill_cleared_beside_chrome", true);
-    if (text && afterClear["holdsFocus"] !== true) throwMovedFocus(given, "");
-    primed = asRecord(afterClear["counts"]) as Counts;
-    textReady = afterClear["textReady"] === true;
+    const selected = text ? await selectedWhole(page, given) : null;
+    if (selected?.["whole"] === true) {
+      primed = asRecord(selected["counts"]) as Counts;
+      textReady = false;
+    } else {
+      await expectInput(
+        page,
+        given.frame,
+        () =>
+          input.gesture("clear", async () => {
+            await refuseMovedFocus(page, given, "");
+            await input.pressCombo("Backspace", false, false, false, false);
+          }),
+        { keydown: 1 },
+        "Backspace",
+        given,
+      );
+      const afterClear = asRecord(await page.call(BATCH_AFTER_CLEAR, [given, firstChunk], { frame: given.frame }));
+      const held = asRecord(afterClear["held"]);
+      if (held["text"]) throw new BrowseError(`Couldn't clear ${given.label}; it still holds text`);
+      if (held["chrome"]) flag("fill_cleared_beside_chrome", true);
+      if (text && afterClear["holdsFocus"] !== true) await throwMovedFocus(page, given, "");
+      primed = asRecord(afterClear["counts"]) as Counts;
+      textReady = afterClear["textReady"] === true;
+    }
   }
   if (!text) return [retargeted, null, null, secret];
   if (split === null) {
@@ -547,7 +642,7 @@ async function fillPlainFast(
       if (error instanceof OutcomeUnknown || error instanceof ConnectionLost || !(error instanceof BrowseError)) throw error;
       throw new BrowseError(`Couldn't watch this frame for input, so the last keystroke wasn't sent (${error.message})`, null, "input_unconfirmable");
     }
-    if (beforeFinal["holdsFocus"] !== true) throwMovedFocus(given, head);
+    if (beforeFinal["holdsFocus"] !== true) await throwMovedFocus(page, given, head);
     primed = asRecord(beforeFinal["counts"]) as Counts;
     textReady = beforeFinal["textReady"] === true;
   }
@@ -734,7 +829,7 @@ export async function refuseMovedFocus(page: Page, element: Element, typed: stri
     held = false;
   }
   if (held === true) return;
-  throwMovedFocus(element, typed);
+  await throwMovedFocus(page, element, typed);
 }
 
 export async function insertThenFinalKey(page: Page, element: Element, text: string): Promise<void> {

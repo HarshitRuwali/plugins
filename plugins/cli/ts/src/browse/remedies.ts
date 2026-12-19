@@ -33,6 +33,7 @@ export const ERROR_CODES: Readonly<Record<string, CodeHelp>> = {
   outcome_unknown: { means: "the connection dropped mid-action; check the page before retrying", remedy: "ardia browse snapshot -i" },
   outside_viewport: { means: "the element is outside the visible page", remedy: "ardia browse screenshot --annotate" },
   page_busy: { means: "the page's script kept the tab busy", remedy: "ardia browse screenshot" },
+  page_emptied: { means: "the page's content went away mid-action, which usually means its own script failed", remedy: "ardia browse reload" },
   policy_refused: { means: "this Ardia keeps the ardia command away from a DevTools method; the message says whether Ardia 0.2.49 or later allows it or Ardia blocks it on purpose" },
   profile_busy: { means: "another command is saving or deleting that profile; try again when it's done" },
   ref_drifted: { means: "the ref now points at an element with another role or name, so nothing was done", remedy: "ardia browse snapshot -i" },
