@@ -10,9 +10,10 @@ export function webuiDataDir(): string {
   return join(xdg !== undefined ? purePath(xdg) : join(home(), ".config"), "ardia");
 }
 
-export function gpuiDataDir(): string {
-  const xdg = envSet("XDG_DATA_HOME");
-  return join(xdg !== undefined ? purePath(xdg) : join(home(), ".local", "share"), "ardia-gpui");
+export function gpuiDataDir(environment: NodeJS.ProcessEnv = process.env): string {
+  const xdg = environment["XDG_DATA_HOME"];
+  const homeDir = environment === process.env ? home() : (environment["HOME"] ?? home());
+  return join(xdg !== undefined && xdg !== "" ? purePath(xdg) : join(homeDir, ".local", "share"), "ardia-gpui");
 }
 
 export const CONTROL_FILE = "ArdiaControl.json";

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { daemonEnvironment } from "../src/browse/daemon/spawn.ts";
 import { Found, Usage } from "../src/browse/args.ts";
-import { checkEnvEndpoint, type Endpoint, endpointChoice, endpointKey, wsKey } from "../src/browse/request.ts";
+import { checkEnvEndpoint, type Endpoint, endpointChoice, endpointKey, sessionKey, sessionOwner, wsKey } from "../src/browse/request.ts";
 import type { JsonObject, Value } from "../src/json.ts";
+import { LINUX } from "../src/paths.ts";
+import { gpuiDataDir } from "../src/socket-folder.ts";
 
 const ROOT = "/tmp/ardia-root";
 const WS = "ws://127.0.0.1:9333/devtools/browser/abc?token=T0KENT0KENT0KEN";
@@ -17,7 +19,7 @@ function reachedKey(endpoint: Endpoint, environment: NodeJS.ProcessEnv): string 
   const port = folded.get("port");
   if (typeof port === "bigint") return `port:${port}`;
   if (env["ARDIA_PORT"] !== undefined) return `port:${env["ARDIA_PORT"]}`;
-  return `token:${ROOT}`;
+  return LINUX ? `token:${ROOT}\0data:${gpuiDataDir(environment)}` : `token:${ROOT}`;
 }
 
 describe("endpointKey follows the endpoint the daemon reaches", () => {
@@ -85,5 +87,81 @@ describe("an empty --ws reads as no --ws", () => {
       else process.env["ARDIA_PORT"] = saved.port;
       if (saved.cdp !== undefined) process.env["AGENT_BROWSER_CDP"] = saved.cdp;
     }
+  });
+});
+
+function withProcessEnv<T>(vars: Record<string, string | undefined>, run: () => T): T {
+  const saved = Object.fromEntries(Object.keys(vars).map((name) => [name, process.env[name]]));
+  for (const [name, value] of Object.entries(vars)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    return run();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+describe("on Linux the default data root's key follows the app data folder the daemon reads", () => {
+  const home = "/home/someone";
+
+  test("shells with different XDG_DATA_HOME values get different daemons", () => {
+    const first = endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+    const second = endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/b" }, true);
+    expect(first).toBe(`token:${ROOT}\0data:/data/a/ardia-gpui`);
+    expect(second).toBe(`token:${ROOT}\0data:/data/b/ardia-gpui`);
+  });
+
+  test("the key names the folder, not how the shell spelled it", () => {
+    const unset = endpointKey(NO_FLAGS, ROOT, { HOME: home }, true);
+    expect(unset).toBe(`token:${ROOT}\0data:${home}/.local/share/ardia-gpui`);
+    expect(endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "" }, true)).toBe(unset);
+    expect(endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: `${home}/.local/share` }, true)).toBe(unset);
+    expect(endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: `${home}/.local/share/` }, true)).toBe(unset);
+  });
+
+  test("a named data dir doesn't read the app data folder, so XDG_DATA_HOME leaves its key alone", () => {
+    for (const named of [{ endpoint: { ...NO_FLAGS, dataDir: ROOT }, environment: {} }, { endpoint: NO_FLAGS, environment: { ARDIA_DATA_DIR: ROOT } }]) {
+      const a = endpointKey(named.endpoint, ROOT, { ...named.environment, HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+      const b = endpointKey(named.endpoint, ROOT, { ...named.environment, HOME: home, XDG_DATA_HOME: "/data/b" }, true);
+      expect(a).toBe(`token:${ROOT}`);
+      expect(b).toBe(a);
+    }
+  });
+
+  test("naming the default data root keeps its own key, apart from the unnamed one", () => {
+    const configHome = "/home/someone/.config";
+    withProcessEnv({ ARDIA_CONFIG_HOME: undefined, XDG_CONFIG_HOME: configHome }, () => {
+      const installed = `${configHome}/ardia`;
+      const named = endpointKey(NO_FLAGS, installed, { ARDIA_DATA_DIR: installed, HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+      const unnamed = endpointKey(NO_FLAGS, installed, { HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+      expect(named).toBe(`token-named:${installed}`);
+      expect(unnamed).not.toBe(named);
+    });
+  });
+
+  test("a port or a WebSocket endpoint doesn't depend on the app data folder", () => {
+    for (const environment of [{ ARDIA_PORT: "9222" }, { ARDIA_WS: WS }]) {
+      const a = endpointKey(NO_FLAGS, ROOT, { ...environment, HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+      expect(endpointKey(NO_FLAGS, ROOT, { ...environment, HOME: home, XDG_DATA_HOME: "/data/b" }, true)).toBe(a);
+    }
+    expect(endpointKey({ ...NO_FLAGS, port: 9222n }, ROOT, { HOME: home, XDG_DATA_HOME: "/data/a" }, true)).toBe("port:9222");
+  });
+
+  test("on macOS the data root alone names the endpoint", () => {
+    expect(endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/a" }, false)).toBe(`token:${ROOT}`);
+    expect(endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/b" }, false)).toBe(`token:${ROOT}`);
+  });
+
+  test("different app data folders give different session files, under the owner earlier releases recorded tabs for", () => {
+    const a = endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/a" }, true);
+    const b = endpointKey(NO_FLAGS, ROOT, { HOME: home, XDG_DATA_HOME: "/data/b" }, true);
+    expect(sessionKey("", a, "s")).not.toBe(sessionKey("", b, "s"));
+    expect(sessionOwner("", a, "s")).toBe(sessionOwner("", `token:${ROOT}`, "s"));
+    expect(sessionOwner("", b, "s")).toBe(sessionOwner("", `token:${ROOT}`, "s"));
   });
 });

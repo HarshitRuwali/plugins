@@ -241,6 +241,17 @@ int main(int argc, char **argv) {
   char installed_root[PATH_MAX];
   bool has_installed_root = resolve_installed_dir(installed_root);
   if (!is_dev_build() && !has_installed_root) fallback_exec(core_path, argv);
+  bool names_data_dir = (f.v_data_dir != NULL && f.v_data_dir[0] != '\0') || env_nonempty("ARDIA_DATA_DIR") != NULL;
+  bool names_installed_root = false;
+  bool reads_app_data_folder = false;
+  char app_data_folder[PATH_MAX];
+#if !defined(__APPLE__)
+  names_installed_root = names_data_dir && has_installed_root && strcmp(data_root, installed_root) == 0;
+  if (!names_data_dir && f.v_port == NULL) {
+    if (!resolve_app_data_folder(app_data_folder)) fallback_exec(core_path, argv);
+    reads_app_data_folder = true;
+  }
+#endif
 
   char cwd[PATH_MAX];
   if (getcwd(cwd, sizeof(cwd)) == NULL || !is_valid_utf8_cstr(cwd)) fallback_exec(core_path, argv);
@@ -266,6 +277,7 @@ int main(int argc, char **argv) {
 
   char endpoint_key[PATH_MAX + 16];
   if (f.v_port != NULL) snprintf(endpoint_key, sizeof(endpoint_key), "port:%lld", (long long)port_num);
+  else if (names_installed_root) snprintf(endpoint_key, sizeof(endpoint_key), "token-named:%s", data_root);
   else snprintf(endpoint_key, sizeof(endpoint_key), "token:%s", data_root);
 
   const char *build = env_nonempty("ARDIA_BROWSE_BUILD");
@@ -276,6 +288,11 @@ int main(int argc, char **argv) {
   buf_puts(&key_seed, ns);
   buf_putc(&key_seed, '\0');
   buf_puts(&key_seed, endpoint_key);
+  if (reads_app_data_folder) {
+    buf_putc(&key_seed, '\0');
+    buf_puts(&key_seed, "data:");
+    buf_puts(&key_seed, app_data_folder);
+  }
   buf_putc(&key_seed, '\0');
   buf_puts(&key_seed, session_buf);
   buf_putc(&key_seed, '\0');

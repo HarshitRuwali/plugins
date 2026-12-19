@@ -32,7 +32,12 @@ folder the user owns with mode 0700 (`fstat`), and every file in it is opened re
 `<key>` is `sha256(namespace + "\0" + endpoint key + "\0" + session + ["\0plugin"] + "\0build:" + build stamp)` in hex,
 first 24 characters; the build stamp is the version plus a hash of the TypeScript sources, baked in by
 `ts/scripts/build.sh` (`docs/cli.md`). The endpoint key is `port:<n>`, `ws:<scheme>://<netloc><path>` or
-`token:<data root>`. Answers too long for the terminal spill to
+`token:<data root>`; on Linux it is `token-named:<data root>` when `--data-dir` or `ARDIA_DATA_DIR` names the default
+data root, and `token:<data root>` + `"\0data:"` + `${XDG_DATA_HOME:-~/.local/share}/ardia-gpui` when neither names one,
+so shells that find Ardia in different `ardia-gpui` folders never share a daemon. The session's owner (`docs/cli.md`)
+leaves that `\0data:` part out, so tabs recorded before it keep their owner. The native thin client builds the same
+bytes, and hands the command to the TypeScript core when `XDG_DATA_HOME`, `XDG_CONFIG_HOME` or `ARDIA_CONFIG_HOME` isn't
+an absolute path. Answers too long for the terminal spill to
 `$TMPDIR/ardia-browse-output-<uid>/output-*.txt` (folder 0700, the newest 40 kept). A daemon running from an install
 takes the lease `<version>/.leases/<pid>` beside `realpath` of its program and removes it at exit.
 

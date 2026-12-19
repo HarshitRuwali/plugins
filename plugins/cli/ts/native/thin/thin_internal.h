@@ -265,6 +265,7 @@ bool compute_deadline_ms(const char **rest, size_t rlen, int64_t default_timeout
 bool derive_auto_session(const char *cwd, char out[32]);
 bool resolve_installed_dir(char out[PATH_MAX]);
 bool resolve_data_root(const char *flag_dir, char out[PATH_MAX]);
+bool resolve_app_data_folder(char out[PATH_MAX]);
 
 void jp_ws(JsonP *p);
 bool jp_string(JsonP *p, Buf *out, StrMode mode);

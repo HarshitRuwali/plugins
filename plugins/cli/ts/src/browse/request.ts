@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
 import { dataRoot, installedDataDir } from "../control.ts";
 import { LINUX } from "../paths.ts";
+import { gpuiDataDir } from "../socket-folder.ts";
 import { EndpointError, type EnvEndpoint, envEndpoint } from "./endpoint.ts";
 import type { JsonObject, Value } from "../json.ts";
 import { checkName, type Found, pythonInt, truthy, Usage } from "./args.ts";
@@ -191,7 +192,9 @@ export function wsKey(url: string): string {
   return `ws:${parts.scheme}://${host}${parts.path}#${whole}`;
 }
 
-export function endpointKey(endpoint: Endpoint, root: string, environment: NodeJS.ProcessEnv = process.env): string {
+const APP_DATA_FOLDER = "\0data:";
+
+export function endpointKey(endpoint: Endpoint, root: string, environment: NodeJS.ProcessEnv = process.env, linux: boolean = LINUX): string {
   if (endpoint.ws) return wsKey(endpoint.ws);
   if (endpoint.port !== undefined) return `port:${endpoint.port}`;
   let found: EnvEndpoint | null;
@@ -201,12 +204,19 @@ export function endpointKey(endpoint: Endpoint, root: string, environment: NodeJ
     if (!(error instanceof EndpointError)) throw error;
     return `port:${environment["ARDIA_PORT"]}`;
   }
-  if (found === null) return namesInstalledFolder(endpoint, root, environment) ? `token-named:${root}` : `token:${root}`;
+  if (found === null) {
+    if (namesInstalledFolder(endpoint, root, environment, linux)) return `token-named:${root}`;
+    return readsAppDataFolder(endpoint, environment, linux) ? `token:${root}${APP_DATA_FOLDER}${gpuiDataDir(environment)}` : `token:${root}`;
+  }
   return found.kind === "ws" ? wsKey(found.url) : `port:${found.port}`;
 }
 
-function namesInstalledFolder(endpoint: Endpoint, root: string, environment: NodeJS.ProcessEnv): boolean {
-  return LINUX && Boolean(endpoint.dataDir || environment["ARDIA_DATA_DIR"]) && root === installedDataDir();
+function namesInstalledFolder(endpoint: Endpoint, root: string, environment: NodeJS.ProcessEnv, linux: boolean): boolean {
+  return linux && Boolean(endpoint.dataDir || environment["ARDIA_DATA_DIR"]) && root === installedDataDir(linux);
+}
+
+function readsAppDataFolder(endpoint: Endpoint, environment: NodeJS.ProcessEnv, linux: boolean): boolean {
+  return linux && !endpoint.dataDir && !environment["ARDIA_DATA_DIR"];
 }
 
 export function sessionKey(namespace: string, endpointKey: string, session: string, forPlugin = false): string {
@@ -215,7 +225,8 @@ export function sessionKey(namespace: string, endpointKey: string, session: stri
 }
 
 export function sessionOwner(namespace: string, endpointKey: string, session: string, forPlugin = false): string {
-  const raw = `owner\0${namespace}\0${endpointKey}\0${session}${forPlugin ? "\0plugin" : ""}`;
+  const owned = endpointKey.includes(APP_DATA_FOLDER) ? endpointKey.slice(0, endpointKey.indexOf(APP_DATA_FOLDER)) : endpointKey;
+  const raw = `owner\0${namespace}\0${owned}\0${session}${forPlugin ? "\0plugin" : ""}`;
   return createHash("sha256").update(raw, "utf8").digest("hex").slice(0, 24);
 }
 

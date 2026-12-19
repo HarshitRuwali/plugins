@@ -5,7 +5,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUTO_REGISTRY, deriveAutoSession, openBrowseDir, processRows, readRegistry, writeRegistry } from "../src/browse/session.ts";
-import { sessionKey } from "../src/browse/request.ts";
+import { endpointKey, sessionKey, sessionOwner } from "../src/browse/request.ts";
 import { loadLibc, processBasicInfo } from "../src/libc.ts";
 import { closeDir } from "../src/privatefs.ts";
 
@@ -52,6 +52,16 @@ function runCli(args: string[], opts: { env: Record<string, string>; cwd?: strin
       const stdout = stdoutBuf.toString("utf8");
       resolve({ status, signal, stdout, stderr, stdoutBuf, report: exitReport(args, status, signal, started, stdout, stderr) });
     });
+  });
+}
+
+function runCliAt(program: string, args: string[], env: Record<string, string>): Promise<{ status: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, { env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
+    child.on("error", reject);
+    child.once("close", (status) => resolve({ status, stderr }));
   });
 }
 
@@ -209,6 +219,89 @@ describe.skipIf(!BUILT)("Wave 3 native thin client", () => {
     expect(seen[1]?.["argv"]).toEqual(["script", "--repl", "1+2"]);
     expect(seen[1]?.["stdin"]).toBe("1+2");
     expect((seen[1]?.["options"] as Record<string, unknown>)?.["compact_boundaries"]).toBe(true);
+  });
+
+  test.skipIf(process.platform !== "linux")("on Linux the C client keys the default data root by the app data folder, as TypeScript does", async () => {
+    const { dir, home } = tempBox();
+    const build = "0.0.0.dev0+datafolder";
+    const configHome = path.join(dir, "config");
+    const root = path.join(configHome, "ardia");
+    const tildeRoot = path.join(home, "cfg", "ardia");
+    const tildeArdiaRoot = path.join(home, "cfg2", "ardia");
+    for (const folder of [root, tildeRoot, tildeArdiaRoot]) {
+      fs.mkdirSync(path.join(folder, "Browse"), { recursive: true, mode: 0o700 });
+      fs.chmodSync(path.dirname(folder), 0o700);
+      fs.chmodSync(folder, 0o700);
+    }
+    const shells: { label: string; root: string; via: string; env: Record<string, string | undefined> }[] = [
+      { label: "data-a", root, via: "thin", env: { XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(dir, "data-a") } },
+      { label: "data-b", root, via: "thin", env: { XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(dir, "data-b") } },
+      { label: "default", root, via: "thin", env: { XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: undefined } },
+      { label: "named", root, via: "thin", env: { XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(dir, "data-a"), ARDIA_DATA_DIR: root } },
+      { label: "tilde-data", root, via: "core", env: { XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: "~/data" } },
+      { label: "tilde-config", root: tildeRoot, via: "either", env: { XDG_CONFIG_HOME: "~/cfg", XDG_DATA_HOME: path.join(dir, "data-a"), ARDIA_DATA_DIR: "~/cfg/ardia" } },
+      { label: "tilde-ardia-config", root: tildeArdiaRoot, via: "either", env: { ARDIA_CONFIG_HOME: "~/cfg2", XDG_DATA_HOME: path.join(dir, "data-a"), ARDIA_DATA_DIR: "~/cfg2/ardia" } },
+    ];
+    const keys = new Set<string>();
+    const reached: string[] = [];
+    for (const shell of shells) {
+      const env = baseEnv(home, { ARDIA_BROWSE_BUILD: build, ...shell.env });
+      const saved = { HOME: process.env["HOME"], XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"], ARDIA_CONFIG_HOME: process.env["ARDIA_CONFIG_HOME"] };
+      process.env["HOME"] = home;
+      for (const name of ["XDG_CONFIG_HOME", "ARDIA_CONFIG_HOME"]) {
+        const value = shell.env[name];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      let key: string;
+      try {
+        key = keyFor(build, endpointKey({ ws: undefined, port: undefined, dataDir: undefined }, shell.root, env, true), "dk");
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+      keys.add(`${shell.root}/${key}`);
+      await listenMock(path.join(shell.root, "Browse", `${key}.sock`), (req, socket) => {
+        reached.push(`${shell.label}:${req["thin_client"] === true ? "thin" : "core"}`);
+        socket.end(`${JSON.stringify({ exit: 0, out: `${shell.label}\n`, err: "" })}\n`);
+      });
+    }
+    expect(keys.size).toBe(shells.length);
+    for (const shell of shells) {
+      const r = await runCli(["--session", "dk", "browse", "get", "title"], { env: baseEnv(home, { ARDIA_BROWSE_BUILD: build, ...shell.env }) });
+      expect(r.status, r.report).toBe(0);
+      expect(r.stdout, r.report).toBe(`${shell.label}\n`);
+    }
+    const viaOf = new Map(shells.map((shell) => [shell.label, shell.via]));
+    expect(reached.map((entry) => (viaOf.get(entry.split(":")[0] ?? "") === "either" ? `${entry.split(":")[0]}:either` : entry))).toEqual(shells.map((shell) => `${shell.label}:${shell.via}`));
+  });
+
+  test.skipIf(process.platform !== "linux")("on Linux a daemon the C client starts gets the key and owner TypeScript gives that app data folder", async () => {
+    const { dir, home } = tempBox();
+    const build = "0.0.0.dev0+datafolderowner";
+    const configHome = path.join(dir, "config");
+    const root = path.join(configHome, "ardia");
+    fs.mkdirSync(path.join(root, "Browse"), { recursive: true, mode: 0o700 });
+    fs.chmodSync(configHome, 0o700);
+    fs.chmodSync(root, 0o700);
+    const isolated = path.join(dir, "bin");
+    fs.mkdirSync(isolated, { mode: 0o700 });
+    fs.copyFileSync(PROGRAM, path.join(isolated, "ardia-ts"));
+    fs.chmodSync(path.join(isolated, "ardia-ts"), 0o755);
+    fs.copyFileSync(path.join(path.dirname(PROGRAM), "ardia-libc.so"), path.join(isolated, "ardia-libc.so"));
+    fs.writeFileSync(path.join(isolated, "ardia-core"), '#!/bin/sh\nif [ "$1" = daemon ]; then cat > "$ARDIA_TEST_DAEMON_CONFIG"; exit 0; fi\necho "ardia-core was asked: $*" >&2\nexit 3\n', { mode: 0o755 });
+    for (const label of ["data-a", "data-b"]) {
+      const saved = path.join(dir, `${label}.json`);
+      const env = baseEnv(home, { ARDIA_BROWSE_BUILD: build, XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(dir, label), ARDIA_TEST_DAEMON_CONFIG: saved });
+      await runCliAt(path.join(isolated, "ardia-ts"), ["--session", "dk", "browse", "get", "title"], env);
+      const config = JSON.parse(fs.readFileSync(saved, "utf8")) as Record<string, unknown>;
+      const endpoint = endpointKey({ ws: undefined, port: undefined, dataDir: undefined }, root, env, true);
+      expect(config["key"]).toBe(keyFor(build, endpoint, "dk"));
+      expect(config["owner"]).toBe(sessionOwner("", endpoint, "dk"));
+      expect(config["owner"]).toBe(sessionOwner("", `token:${root}`, "dk"));
+    }
   });
 
   test("auto-session key computed in C matches TypeScript deriveAutoSession bit-for-bit", async () => {

@@ -614,7 +614,7 @@ linuxTest("browse runs a separate daemon for --data-dir or ARDIA_DATA_DIR naming
   const plain = { ws: undefined, port: undefined, dataDir: undefined };
   await withEnv({ HOME: root }, () => {
     const implicit = endpointKey(plain, old, {});
-    assert.equal(implicit, `token:${old}`);
+    assert.equal(implicit, `token:${old}\0data:${path.join(root, ".local", "share", "ardia-gpui")}`);
     assert.notEqual(endpointKey({ ...plain, dataDir: old }, old, {}), implicit);
     assert.notEqual(endpointKey(plain, old, { ARDIA_DATA_DIR: old }), implicit);
     assert.equal(endpointKey({ ...plain, dataDir: old }, old, {}), endpointKey(plain, old, { ARDIA_DATA_DIR: old }));

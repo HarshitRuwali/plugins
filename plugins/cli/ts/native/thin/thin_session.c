@@ -335,10 +335,12 @@ bool resolve_installed_dir(char out[PATH_MAX]) {
   const char *cfg = env_nonempty("ARDIA_CONFIG_HOME");
   int w;
   if (cfg) {
+    if (cfg[0] != '/') return false;
     w = snprintf(raw, sizeof(raw), "%s/ardia", cfg);
   } else {
     const char *xdg = env_nonempty("XDG_CONFIG_HOME");
     if (xdg) {
+      if (xdg[0] != '/') return false;
       w = snprintf(raw, sizeof(raw), "%s/ardia", xdg);
     } else {
       const char *home = env_nonempty("HOME");
@@ -347,6 +349,22 @@ bool resolve_installed_dir(char out[PATH_MAX]) {
     }
   }
 #endif
+  if (w <= 0 || (size_t)w >= sizeof(raw)) return false;
+  return normalize_abs_path(raw, out);
+}
+
+bool resolve_app_data_folder(char out[PATH_MAX]) {
+  char raw[PATH_MAX];
+  int w;
+  const char *xdg = env_nonempty("XDG_DATA_HOME");
+  if (xdg) {
+    if (xdg[0] != '/') return false;
+    w = snprintf(raw, sizeof(raw), "%s/ardia-gpui", xdg);
+  } else {
+    const char *home = env_nonempty("HOME");
+    if (!home) return false;
+    w = snprintf(raw, sizeof(raw), "%s/.local/share/ardia-gpui", home);
+  }
   if (w <= 0 || (size_t)w >= sizeof(raw)) return false;
   return normalize_abs_path(raw, out);
 }
