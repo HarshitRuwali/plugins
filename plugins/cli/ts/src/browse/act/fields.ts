@@ -958,6 +958,58 @@ export async function comboKind(page: Page, element: Element): Promise<string | 
   return typeof kind === "string" ? kind : null;
 }
 
+function notSelectable(element: Element): BrowseError {
+  return new BrowseError(`${element.label} isn't a <select> or a combobox, so there's nothing to pick from; use fill or click`, null, "not_selectable");
+}
+
+const COMBOBOXES_INSIDE = `(el) => {
+  const hiddenWithin = (node) => {
+    for (let at = node; at && at !== el; at = at.parentElement) if (at.getAttribute("aria-hidden") === "true") return true;
+    return false;
+  };
+  const found = [];
+  const walk = (root) => {
+    for (const node of root.querySelectorAll("*")) {
+      if (ardiaBrowse.comboKind(node) && ardiaBrowse.visible(node) && !hiddenWithin(node)) found.push(node);
+      if (node.shadowRoot) walk(node.shadowRoot);
+    }
+  };
+  if (el.shadowRoot) walk(el.shadowRoot);
+  walk(el);
+  const fields = found.filter((node) => !found.some((other) => other !== node && node.contains(other)));
+  const toggle = (node) => ardiaBrowse.comboKind(node) === "button" && (node.getAttribute("role") || "").toLowerCase() !== "combobox" && node.tabIndex < 0;
+  const widgets = fields.filter((node) => !toggle(node));
+  return widgets.length > 0 ? widgets : fields;
+}`;
+
+const COMBOBOX_NAMES = `(...nodes) => nodes.map((node) => {
+  const name = ardiaBrowse.labelText(node).concat([node.getAttribute("aria-label") || "", node.getAttribute("placeholder") || ""]).map((text) => text.replace(/\\s+/g, " ").trim()).find(Boolean) || "";
+  const where = node.id ? "#" + CSS.escape(node.id) : ardiaBrowse.describe(node);
+  return name ? '"' + name + '" (' + where + ")" : where;
+})`;
+
+export async function selectable(page: Page, element: Element): Promise<[Element, string]> {
+  const kind = await comboKind(page, element);
+  if (kind !== null) return [element, kind];
+  const remote = await page.call(COMBOBOXES_INSIDE, [element], { frame: element.frame, byValue: false, read: true });
+  const inside = await page.elementsFrom(remote, element.frame, `the combobox in ${element.label}`, MAX_SUGGESTIONS + 1);
+  if (inside.length === 0) throw notSelectable(element);
+  if (inside.length > 1) {
+    const names = ((await page.call(COMBOBOX_NAMES, inside.slice(0, MAX_SUGGESTIONS), { frame: element.frame, read: true })) as string[] | null) ?? [];
+    const count = inside.length > MAX_SUGGESTIONS ? `more than ${MAX_SUGGESTIONS}` : String(inside.length);
+    throw new BrowseError(
+      `${element.label} holds ${count} comboboxes, so select won't guess which: ${names.join(", ")}. Point select at one of them`,
+      { comboboxes: names },
+      "ambiguous",
+    );
+  }
+  const inner = inside[0] as Element;
+  const innerKind = await comboKind(page, inner);
+  if (innerKind === null) throw notSelectable(element);
+  flag("select_inner_combobox", true);
+  return [inner, innerKind];
+}
+
 async function suggestionsNow(page: Page, element: Element): Promise<[Element[], Item[]]> {
   const remote = await page.call("(el) => ardiaBrowse.suggestions(el)", [element], { frame: element.frame, byValue: false, read: true });
   const items = ((await page.call("() => globalThis.ardiaBrowseSuggestions || []", [], { frame: element.frame, read: true })) as Item[] | null) ?? [];
@@ -1183,7 +1235,7 @@ export async function choose(
 ): Promise<Picked[]> {
   const kind = await comboKind(page, element);
   if (kind !== null) await waitEnabled(page, element);
-  if (kind === null) throw new BrowseError(`${element.label} isn't a <select> or a combobox, so there's nothing to pick from; use fill or click`, null, "not_selectable");
+  if (kind === null) throw notSelectable(element);
   const picked: Picked[] = [];
   for (const value of values) {
     if (kind === "datalist") {

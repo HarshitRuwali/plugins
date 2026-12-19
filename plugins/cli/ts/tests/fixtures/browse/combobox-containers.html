@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Combobox containers</title>
+<style>
+  body { font: 14px sans-serif; margin: 16px; }
+  .box { margin: 0 0 14px; width: 360px; }
+  .control { display: flex; align-items: center; border: 1px solid #999; min-height: 32px; padding: 0 6px; cursor: default; }
+  .control input { border: 0; outline: 0; flex: 1; font: inherit; min-width: 2px; }
+  .chip { background: #ddd; margin-right: 4px; padding: 2px 4px; }
+  .menu { border: 1px solid #999; }
+  .menu [role=option] { padding: 6px 8px; }
+  .toggle { width: 28px; }
+</style>
+</head>
+<body>
+<div class="box" id="state" data-options="NCR|Uttar Pradesh|Haryana|Rajasthan"></div>
+<div class="box" id="hobbies" data-multi="1" data-options="Sports|Reading|Music"></div>
+<div class="box" id="assignee">
+  <div class="control">
+    <input id="assignee-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Assignee">
+    <button class="toggle" id="assignee-toggle" type="button" tabindex="-1" aria-haspopup="listbox" aria-expanded="false">v</button>
+  </div>
+  <div class="menu" id="assignee-list" role="listbox" hidden>
+    <div role="option">Wade Cooper</div><div role="option">Devon Webb</div><div role="option">Tom Cook</div>
+  </div>
+</div>
+<div class="box" id="fruit-wrap"><label>Fruit <select id="fruit"><option>Apple</option><option>Banana</option><option>Cherry</option></select></label></div>
+<div class="box" id="route"><div id="from" data-options="NCR|Haryana"></div><div id="to" data-options="NCR|Haryana"></div></div>
+<div class="box" id="city"><div role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-owns="city-list"><input id="city-input" aria-autocomplete="list" aria-controls="city-list" aria-label="City"></div><div class="menu" id="city-list" role="listbox" hidden><div role="option">Paris</div><div role="option">Pune</div><div role="option">Porto</div></div></div>
+<div class="box" id="tags"><select id="tags-native" style="display:none"><option>Red</option><option>Blue</option></select><div id="tags-widget" data-options="Red|Blue|Green"></div></div>
+<div class="box" id="ghost-only"><div aria-hidden="true"><input id="ghost" role="combobox" aria-autocomplete="list"></div><span>Not a field</span></div>
+<div class="box" id="plain"><p>Just text</p><input id="plain-text" type="text"></div>
+<script>
+  let seq = 0;
+  function reactSelect(root) {
+    const id = ++seq;
+    const multi = root.dataset.multi === "1";
+    const options = root.dataset.options.split("|");
+    const chosen = [];
+    root.innerHTML =
+      `<div class="control"><div class="value"></div>` +
+      `<input id="react-select-${id}-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" autocomplete="off"></div>`;
+    const control = root.querySelector(".control");
+    const value = root.querySelector(".value");
+    const input = root.querySelector("input");
+    let menu = null;
+    const close = () => { if (menu) menu.remove(); menu = null; input.setAttribute("aria-expanded", "false"); };
+    const draw = () => {
+      value.innerHTML = multi ? chosen.map((text) => `<span class="chip">${text}</span>`).join("") : (chosen[0] || "Select...");
+    };
+    const open = () => {
+      close();
+      menu = document.createElement("div");
+      menu.className = "menu";
+      menu.setAttribute("role", "listbox");
+      menu.id = `react-select-${id}-listbox`;
+      const query = input.value.toLowerCase();
+      for (const text of options) {
+        if (multi && chosen.includes(text)) continue;
+        if (query && !text.toLowerCase().includes(query)) continue;
+        const row = document.createElement("div");
+        row.setAttribute("role", "option");
+        row.textContent = text;
+        row.addEventListener("mousedown", (event) => event.preventDefault());
+        row.addEventListener("click", () => {
+          if (multi) chosen.push(text);
+          else chosen.splice(0, chosen.length, text);
+          input.value = "";
+          draw();
+          close();
+        });
+        menu.appendChild(row);
+      }
+      root.appendChild(menu);
+      input.setAttribute("aria-expanded", "true");
+    };
+    control.addEventListener("mousedown", (event) => {
+      if (event.target !== input) event.preventDefault();
+      input.focus();
+      open();
+    });
+    input.addEventListener("input", open);
+    input.addEventListener("blur", close);
+    draw();
+  }
+  for (const root of document.querySelectorAll("[data-options]")) reactSelect(root);
+
+  const city = document.getElementById("city-input");
+  const cityList = document.getElementById("city-list");
+  const cityOpen = (yes) => {
+    cityList.hidden = !yes;
+    city.parentElement.setAttribute("aria-expanded", String(yes));
+    for (const row of cityList.children) row.hidden = yes && !row.textContent.toLowerCase().includes(city.value.toLowerCase());
+  };
+  city.addEventListener("input", () => cityOpen(true));
+  city.addEventListener("click", () => cityOpen(true));
+  cityList.addEventListener("click", (event) => {
+    const row = event.target.closest("[role=option]");
+    if (!row) return;
+    city.value = row.textContent;
+    cityOpen(false);
+  });
+
+  const assignee = document.getElementById("assignee-input");
+  const list = document.getElementById("assignee-list");
+  const toggle = document.getElementById("assignee-toggle");
+  const show = (yes) => {
+    list.hidden = !yes;
+    assignee.setAttribute("aria-expanded", String(yes));
+    toggle.setAttribute("aria-expanded", String(yes));
+    for (const row of list.children) row.hidden = yes && !row.textContent.toLowerCase().includes(assignee.value.toLowerCase());
+  };
+  assignee.addEventListener("input", () => show(true));
+  assignee.addEventListener("click", () => show(true));
+  toggle.addEventListener("click", () => show(list.hidden));
+  list.addEventListener("click", (event) => {
+    const row = event.target.closest("[role=option]");
+    if (!row) return;
+    assignee.value = row.textContent;
+    show(false);
+  });
+</script>
+</body>
+</html>

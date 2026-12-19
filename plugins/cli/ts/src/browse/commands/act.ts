@@ -7,7 +7,7 @@ import { click, hover, mouseClickAt, mouseClickBatch, mouseStroke, type Position
 import { drag, listAfter, listBefore } from "../act/drag.ts";
 import { uploadFiles } from "../act/upload.ts";
 import { hoverResult, markOverlays, revealedAfter } from "../act/reveal.ts";
-import { choose, comboKind, fieldFacts, fieldFactsWithIdent, fill, fillBatchField, type Filled, type Item, plain, select, selectAt, setChecked, settledSuggestions, SUGGESTION_HINT_WAIT, type TargetGuard, typeText, uniqueMatch, unwatchSuggestions, watchSuggestions } from "../act/fields.ts";
+import { choose, fieldFacts, fieldFactsWithIdent, fill, fillBatchField, type Filled, type Item, plain, select, selectable, selectAt, setChecked, settledSuggestions, SUGGESTION_HINT_WAIT, type TargetGuard, typeText, uniqueMatch, unwatchSuggestions, watchSuggestions } from "../act/fields.ts";
 import { asRecord, expectInput, mouseButton, overFrame, textInserted } from "../act/common.ts";
 import { scroll, SCROLL_DEFAULT } from "../act/scroll.ts";
 import { markSensitiveError, type Readback, readbackNote, secretField } from "../act/readback.ts";
@@ -709,8 +709,9 @@ async function fieldName(page: Page, element: Element, selector: string): Promis
   return found ? `"${found}" (${selector})` : selector;
 }
 
-export async function selectIn(ctx: Ctx, page: Page, element: Element, selector: string, values: string[], humanize: boolean): Promise<Result> {
-  if ((await comboKind(page, element)) === "select") {
+export async function selectIn(ctx: Ctx, page: Page, given: Element, selector: string, values: string[], humanize: boolean): Promise<Result> {
+  const [element, kind] = await selectable(page, given);
+  if (kind === "select") {
     const [, report] = await observe(ctx, page, () => select(page, element, values));
     return attach(new Result({ selected: values }), report);
   }
