@@ -32,7 +32,14 @@
     if (size >= budget) full = true;
   };
   const hidden = (el, style) => style.display === "none" || style.visibility === "hidden" || el.getAttribute("aria-hidden") === "true";
-  const compact = (el) => el.textContent.length <= 500 && norm(el.innerText).length <= 200 && !el.querySelector(NESTED);
+  const slotted = (el) => el.getRootNode() === el.ownerDocument ? [] : [...new Set(Array.from(el.querySelectorAll("slot")).flatMap((slot) => slot.assignedNodes({ flatten: true })))].filter((node) => !el.contains(node));
+  const compact = (el) => {
+    if (el.textContent.length > 500 || el.querySelector(NESTED)) return false;
+    const filled = slotted(el);
+    if (filled.reduce((total, node) => total + (node.textContent || "").length, el.textContent.length) > 500) return false;
+    if (filled.some((node) => node.nodeType === 1 && (node.matches(NESTED) || !!node.querySelector(NESTED)))) return false;
+    return filled.reduce((total, node) => total + norm(node.nodeType === 1 ? node.innerText : node.nodeValue).length, norm(el.innerText).length) <= 200;
+  };
   const field = (el) => {
     const type = (el.type || "").toLowerCase();
     if (el.tagName === "SELECT") return norm(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : "");
@@ -43,9 +50,16 @@
     return el.placeholder ? "(" + norm(el.placeholder).slice(0, 60) + ")" : "";
   };
   const pointer = (el, style) => style.cursor === "pointer" && !(el.parentElement && getComputedStyle(el.parentElement).cursor === "pointer");
+  const flatChildren = (el) => {
+    if (el.shadowRoot) return el.shadowRoot.childNodes;
+    if (el.tagName === "SLOT" && typeof el.assignedNodes === "function") {
+      const assigned = el.assignedNodes();
+      if (assigned.length) return assigned;
+    }
+    return el.childNodes;
+  };
   const children = (el, oneLine) => {
-    for (const child of el.childNodes) walk(child, oneLine);
-    if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) walk(child, oneLine);
+    for (const child of flatChildren(el)) walk(child, oneLine);
   };
   const walk = (node, oneLine) => {
     if (full) return;

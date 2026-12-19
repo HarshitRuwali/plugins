@@ -412,6 +412,14 @@
           return null;
         }
       };
+      const flatChildren = (node) => {
+        if (node.shadowRoot) return node.shadowRoot.childNodes;
+        if (node.tagName === "SLOT" && typeof node.assignedNodes === "function") {
+          const assigned = node.assignedNodes();
+          if (assigned.length) return assigned;
+        }
+        return node.childNodes;
+      };
       const PICKERS = "select, [role=combobox], [role=listbox]";
       const picks = (picker) => opaque(picker) && !/^(INPUT|TEXTAREA)$/.test(picker.tagName) && !picker.matches(SEARCH) && !picker.closest("search, [role=search]") && !SWITCHER.test([picker.name || "", picker.id, picker.getAttribute("aria-label") || "",
         typeof picker.className === "string" ? picker.className : "", ...api.labelText(picker), picker.tagName === "SELECT" ? "" : norm(picker.innerText || "").slice(0, 80)].join(" "));
@@ -520,8 +528,7 @@
         const start = lines.length;
         hiding = true;
         try {
-          for (const child of node.childNodes) walk(child);
-          if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+          for (const child of flatChildren(node)) walk(child);
         } finally {
           hiding = false;
         }
@@ -568,8 +575,7 @@
         hiding = true;
         insideAside = true;
         try {
-          for (const child of node.childNodes) walk(child);
-          if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+          for (const child of flatChildren(node)) walk(child);
         } finally {
           hiding = false;
           insideAside = wasAside;
@@ -637,18 +643,14 @@
           const block = !root && isBlockDisplay(node);
           if (block && out) needBreak = true;
           const before = out.length;
-          const children = tag === "SLOT" && typeof node.assignedNodes === "function"
-            ? ((a) => (a.length ? a : node.childNodes))(node.assignedNodes())
-            : node.shadowRoot
-              ? node.shadowRoot.childNodes
-              : node.childNodes;
-          for (const child of children) walk(child, false);
+          for (const child of flatChildren(node)) walk(child, false);
           if (block && out.length > before) needBreak = true;
         };
         walk(el, true);
         return out;
       };
-      const blockText = (el) => el.innerText || (inClosedDetails(el) ? fallbackText(el) : "");
+      const holdsSlot = (el) => el.getRootNode() !== el.ownerDocument && !!el.querySelector("slot");
+      const blockText = (el) => (holdsSlot(el) ? fallbackText(el) : el.innerText) || (inClosedDetails(el) ? fallbackText(el) : "");
       const ASIDE_TITLE = /^(related|recently viewed|you (may|might) also like|similar (items|products)|sponsored|recommended|customers (also|who)|more (from|like this)|frequently bought|people also)/i;
       const ASIDE_NAME = /(^|[-_\s])(related|recently-?viewed|recommend\w*|sponsored|similar-?(items|products)|also-?(bought|viewed))([-_\s]|$)/i;
       const asideLabel = (el) => {
@@ -747,16 +749,14 @@
             if (tag === "IMG" && node.alt) buffer += " " + node.alt + " ";
             return;
           } else if (BLOCK.test(tag) || style.display !== "inline") buffer += " ";
-          for (const child of node.childNodes) walk(child);
-          if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+          for (const child of flatChildren(node)) walk(child);
           return;
         }
         if (isRow(node)) {
           flush();
           row = { cells: 0 };
           try {
-            for (const child of node.childNodes) walk(child);
-            if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+            for (const child of flatChildren(node)) walk(child);
           } finally {
             row = null;
           }
@@ -780,8 +780,7 @@
             lines.push(`[${label}: not the main content]`);
             insideAside = true;
             try {
-              for (const child of node.childNodes) walk(child);
-              if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+              for (const child of flatChildren(node)) walk(child);
             } finally {
               insideAside = false;
             }
@@ -799,8 +798,7 @@
         if (isCell(node) && node.previousElementSibling) buffer += " | ";
         const block = BLOCK.test(tag) || style.display === "block" || style.display === "flex" || style.display === "grid";
         if (block) flush();
-        for (const child of node.childNodes) walk(child);
-        if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+        for (const child of flatChildren(node)) walk(child);
         if (block) flush();
         if (tag === "TABLE" || GRID_ROLES.has(roleOf(node))) {
           const note = virtualNote(node);
