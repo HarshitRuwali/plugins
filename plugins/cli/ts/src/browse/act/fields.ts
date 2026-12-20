@@ -380,11 +380,9 @@ function primedTextInserted(page: Page, frame: string | null, text: string, read
   };
 }
 
-export const FIELD_GONE = `(el) => {
-  if (el.isConnected) return null;
-  const doc = el.ownerDocument;
+export const NOTHING_SHOWN = `(doc) => {
   const SKIPPED = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/i;
-  const SHOWN = /^(INPUT|SELECT|TEXTAREA|BUTTON|A|IFRAME|IMG|VIDEO|CANVAS|SVG|EMBED|OBJECT)$/i;
+  const SHOWN = /^(INPUT|SELECT|TEXTAREA|BUTTON|A|IFRAME|IMG|VIDEO|CANVAS|SVG|EMBED|OBJECT|PROGRESS|METER)$/i;
   const visible = (node) => {
     try {
       return !node.checkVisibility || node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -396,39 +394,63 @@ export const FIELD_GONE = `(el) => {
     const box = node.getBoundingClientRect();
     return box.width > 0 && box.height > 0;
   };
+  const display = (node) => {
+    try {
+      return doc.defaultView.getComputedStyle(node).display;
+    } catch (error) {
+      return "";
+    }
+  };
+  const boxHolder = (node) => {
+    let at = node;
+    while (at && at.nodeType === 1 && display(at) === "contents") at = at.parentElement || (at.parentNode && at.parentNode.host);
+    return at && at.nodeType === 1 ? at : null;
+  };
   const pending = doc.body ? [doc.body] : [];
   for (let seen = 0; pending.length > 0; seen++) {
-    if (seen > 50000) return { emptied: false };
+    if (seen > 50000) return false;
     const node = pending.pop();
     if (node.nodeType === 3) {
-      const owner = node.parentElement || (node.parentNode && node.parentNode.host);
+      const owner = boxHolder(node.parentElement || (node.parentNode && node.parentNode.host));
       if (!node.data.trim() || !owner || !visible(owner)) continue;
       const range = doc.createRange();
       range.selectNodeContents(node);
-      if (range.getClientRects().length > 0) return { emptied: false };
+      if (range.getClientRects().length > 0) return false;
       continue;
     }
     if (node.nodeType === 1) {
       if (SKIPPED.test(node.tagName)) continue;
-      if (SHOWN.test(node.tagName) && visible(node) && boxed(node)) return { emptied: false };
+      if (SHOWN.test(node.tagName) && visible(node) && boxed(node)) return false;
       if (node.shadowRoot) pending.push(node.shadowRoot);
     } else if (node.nodeType !== 11) {
       continue;
     }
     for (const child of node.childNodes) pending.push(child);
   }
-  return { emptied: true };
+  return true;
 }`;
+
+export const FIELD_GONE = `(el) => (el.isConnected ? null : { emptied: (${NOTHING_SHOWN})(el.ownerDocument) })`;
+
+export const TOP_EMPTY = `() => (${NOTHING_SHOWN})(document)`;
 
 async function fieldGone(page: Page, element: Element): Promise<{ emptied: boolean } | null> {
   let gone: unknown;
+  let topEmpty: unknown = true;
   try {
     gone = await page.call(FIELD_GONE, [element], { frame: element.frame, read: true });
+    const inChildFrame = element.frame !== null && element.frame !== page.mainFrame;
+    if (inChildFrame && gone !== null && typeof gone === "object" && asRecord(gone)["emptied"] === true) {
+      topEmpty = await page.call(TOP_EMPTY, [], { frame: page.mainFrame, read: true }).catch((error: unknown) => {
+        if (error instanceof BrowseError && !(error instanceof ConnectionLost)) return false;
+        throw error;
+      });
+    }
   } catch (error) {
     if (error instanceof BrowseError && !(error instanceof ConnectionLost)) return null;
     throw error;
   }
-  return gone !== null && typeof gone === "object" ? { emptied: asRecord(gone)["emptied"] === true } : null;
+  return gone !== null && typeof gone === "object" ? { emptied: asRecord(gone)["emptied"] === true && topEmpty === true } : null;
 }
 
 async function throwMovedFocus(page: Page, element: Element, typed: string): Promise<never> {

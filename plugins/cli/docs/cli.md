@@ -991,7 +991,8 @@ POST http://127.0.0.1:8792/api/events → 200
   is sent and the error is `focus_moved`, which never claims the earlier text reached the field (check it with
   `get value`). When focus left because the field itself left the page, the error says so instead: `target_replaced`
   when the page redrew or removed the field, and `page_emptied` when the page's content went with it (nothing on it
-  is shown, shadow roots included, as when a framework app unmounts after its own script fails), whose remedy is `ardia browse reload`. Focus is followed into a popup's own search field only when the field names that popup
+  is shown, shadow roots included, and for a field in a frame nothing on the top page either, as when a framework app
+  unmounts after its own script fails), whose remedy is `ardia browse reload`. Focus is followed into a popup's own search field only when the field names that popup
   (`aria-controls`, `aria-owns`), the popup sits inside the field's own `role=combobox` widget, or the popup is labelled
   by the field (`aria-labelledby`). Whether a field is secret (a password input, or `autocomplete` of
   `current-password`, `new-password`, `one-time-code`, `cc-csc` or `cc-number`) is decided before typing, and stays

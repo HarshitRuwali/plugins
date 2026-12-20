@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FIELD_GONE, fillBatchField } from "../src/browse/act/fields.ts";
+import { FIELD_GONE, fillBatchField, NOTHING_SHOWN, TOP_EMPTY } from "../src/browse/act/fields.ts";
 import { BrowseError, ConnectionLost } from "../src/browse/daemon-errors.ts";
 import { Input } from "../src/browse/input/input.ts";
 import { begin } from "../src/browse/metrics.ts";
@@ -14,6 +14,8 @@ type World = {
   bodyText: string;
   selected: boolean;
   probeFails: BrowseError | null;
+  topText: string;
+  topFails: BrowseError | null;
   held: string[];
   dispatched: string[];
 };
@@ -39,14 +41,17 @@ const movesFocusOnFirstInput: Reaction = (world) => {
   if (world.held.length === 1) world.focused = false;
 };
 
-type Shape = { tag?: string; text?: string; shown?: boolean; box?: boolean; children?: Shape[]; shadow?: Shape[] };
+type Shape = { tag?: string; text?: string; shown?: boolean; box?: boolean; contents?: boolean; children?: Shape[]; shadow?: Shape[] };
 
 function fakeNode(shape: Shape, parent: Record<string, unknown> | null): Record<string, unknown> {
   if (shape.text !== undefined) return { nodeType: 3, data: shape.text, parentElement: parent?.["nodeType"] === 1 ? parent : null, parentNode: parent, rendered: shape.box !== false };
   const node: Record<string, unknown> = {
     nodeType: 1,
     tagName: (shape.tag ?? "div").toUpperCase(),
-    checkVisibility: () => shape.shown !== false,
+    display: shape.contents ? "contents" : "block",
+    parentElement: parent?.["nodeType"] === 1 ? parent : null,
+    parentNode: parent,
+    checkVisibility: () => shape.shown !== false && !shape.contents,
     getBoundingClientRect: () => (shape.box === false ? { width: 0, height: 0 } : { width: 10, height: 10 }),
   };
   node["childNodes"] = (shape.children ?? []).map((child) => fakeNode(child, node));
@@ -58,19 +63,27 @@ function fakeNode(shape: Shape, parent: Record<string, unknown> | null): Record<
   return node;
 }
 
-function probeGone(connected: boolean, body: Shape[] | null): unknown {
-  const doc = {
+function fakeDocument(body: Shape[] | null): Record<string, unknown> {
+  return {
     body: body === null ? null : fakeNode({ tag: "body", children: body }, null),
+    defaultView: { getComputedStyle: (node: Record<string, unknown>) => ({ display: node["display"] }) },
     createRange: () => {
       let picked: Record<string, unknown> | null = null;
       return { selectNodeContents: (node: Record<string, unknown>) => (picked = node), getClientRects: () => (picked?.["rendered"] ? [{}] : []) };
     },
   };
-  return (new Function(`return (${FIELD_GONE});`)() as (target: unknown) => unknown)({ isConnected: connected, ownerDocument: doc });
+}
+
+function probeGone(connected: boolean, body: Shape[] | null): unknown {
+  return (new Function(`return (${FIELD_GONE});`)() as (target: unknown) => unknown)({ isConnected: connected, ownerDocument: fakeDocument(body) });
+}
+
+function shownAs(text: string): Shape[] {
+  return text ? [{ tag: "p", children: [{ text }] }] : [{ tag: "div" }];
 }
 
 function fieldGoneIn(world: World): unknown {
-  return probeGone(world.connected, world.bodyText ? [{ tag: "p", children: [{ text: world.bodyText }] }] : [{ tag: "div" }]);
+  return probeGone(world.connected, shownAs(world.bodyText));
 }
 
 function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Page; world: World } {
@@ -81,6 +94,8 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
     bodyText: "Other content",
     selected: false,
     probeFails: null,
+    topText: "Outer page",
+    topFails: null,
     held: [],
     dispatched: [],
     ...start,
@@ -127,6 +142,10 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
         if (world.probeFails !== null) throw world.probeFails;
         return fieldGoneIn(world);
       }
+      if (expr === TOP_EMPTY) {
+        if (world.topFails !== null) throw world.topFails;
+        return (new Function(`return (${NOTHING_SHOWN});`)() as (doc: unknown) => unknown)(fakeDocument(shownAs(world.topText)));
+      }
       if (expr.includes("overlay: true")) {
         return { connected: true, overlay: false, holdsFocus: world.focused, secret: false, hasValue: world.value !== "", counts: { ...counts }, textReady: false };
       }
@@ -148,11 +167,11 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
   return { page, world };
 }
 
-async function filled(page: Page, text: string): Promise<{ error: BrowseError | null; flags: Map<string, unknown> }> {
+async function filled(page: Page, text: string, frame = "F1"): Promise<{ error: BrowseError | null; flags: Map<string, unknown> }> {
   return begin({ argv: ["fill"] }, async (metrics) => {
     let error: BrowseError | null = null;
     try {
-      await fillBatchField(page, new Element("F1", "O1", 7, "#date"), text, false, FACTS);
+      await fillBatchField(page, new Element(frame, "O1", 7, "#date"), text, false, FACTS);
     } catch (caught) {
       if (!(caught instanceof BrowseError)) throw caught;
       error = caught;
@@ -205,6 +224,14 @@ describe("fill when the field or the page goes away", () => {
     expect((await filled(lost.page, "123456")).error?.code).toBe("connection_lost");
   });
 
+  test("a field in a child frame is page_emptied only when the top page shows nothing either", async () => {
+    const framed = (start: Partial<World>) => fakePage({ value: "19 Dec 2026", ...start }, crashesWhenEmpty).page;
+    expect((await filled(framed({}), "15 Mar 1990", "F2")).error?.code).toBe("target_replaced");
+    expect((await filled(framed({ topText: "" }), "15 Mar 1990", "F2")).error?.code).toBe("page_emptied");
+    expect((await filled(framed({ topText: "", topFails: new BrowseError("gone", null, "document_changed") }), "15 Mar 1990", "F2")).error?.code).toBe("target_replaced");
+    expect((await filled(framed({ topText: "", topFails: new ConnectionLost() }), "15 Mar 1990", "F2")).error?.code).toBe("connection_lost");
+  });
+
   test("the page probe calls a page empty only when nothing on it is shown, shadow roots included", () => {
     expect(probeGone(true, [])).toBeNull();
     expect(probeGone(false, [{ tag: "div", children: [] }])).toEqual({ emptied: true });
@@ -218,5 +245,8 @@ describe("fill when the field or the page goes away", () => {
     expect(probeGone(false, [{ tag: "div", shown: false, children: [{ text: "Hidden banner" }] }])).toEqual({ emptied: true });
     expect(probeGone(false, [{ tag: "script", children: [{ text: "window.app = 1" }] }])).toEqual({ emptied: true });
     expect(probeGone(false, [{ tag: "p", children: [{ text: "Text with no box", box: false }] }])).toEqual({ emptied: true });
+    expect(probeGone(false, [{ tag: "progress" }])).toEqual({ emptied: false });
+    expect(probeGone(false, [{ tag: "div", contents: true, children: [{ text: "Still here" }] }])).toEqual({ emptied: false });
+    expect(probeGone(false, [{ tag: "div", shown: false, children: [{ tag: "div", contents: true, children: [{ text: "Hidden" }] }] }])).toEqual({ emptied: true });
   });
 });
