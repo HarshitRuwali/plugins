@@ -41,7 +41,7 @@ const movesFocusOnFirstInput: Reaction = (world) => {
   if (world.held.length === 1) world.focused = false;
 };
 
-type Shape = { tag?: string; text?: string; shown?: boolean; box?: boolean; contents?: boolean; children?: Shape[]; shadow?: Shape[] };
+type Shape = { tag?: string; text?: string; shown?: boolean; box?: boolean; contents?: boolean; hidden?: boolean; children?: Shape[]; shadow?: Shape[] };
 
 function fakeNode(shape: Shape, parent: Record<string, unknown> | null): Record<string, unknown> {
   if (shape.text !== undefined) return { nodeType: 3, data: shape.text, parentElement: parent?.["nodeType"] === 1 ? parent : null, parentNode: parent, rendered: shape.box !== false };
@@ -49,6 +49,7 @@ function fakeNode(shape: Shape, parent: Record<string, unknown> | null): Record<
     nodeType: 1,
     tagName: (shape.tag ?? "div").toUpperCase(),
     display: shape.contents ? "contents" : "block",
+    visibility: shape.hidden ? "hidden" : "visible",
     parentElement: parent?.["nodeType"] === 1 ? parent : null,
     parentNode: parent,
     checkVisibility: () => shape.shown !== false && !shape.contents,
@@ -66,7 +67,7 @@ function fakeNode(shape: Shape, parent: Record<string, unknown> | null): Record<
 function fakeDocument(body: Shape[] | null): Record<string, unknown> {
   return {
     body: body === null ? null : fakeNode({ tag: "body", children: body }, null),
-    defaultView: { getComputedStyle: (node: Record<string, unknown>) => ({ display: node["display"] }) },
+    defaultView: { getComputedStyle: (node: Record<string, unknown>) => ({ display: node["display"], visibility: node["visibility"] }) },
     createRange: () => {
       let picked: Record<string, unknown> | null = null;
       return { selectNodeContents: (node: Record<string, unknown>) => (picked = node), getClientRects: () => (picked?.["rendered"] ? [{}] : []) };
@@ -248,5 +249,6 @@ describe("fill when the field or the page goes away", () => {
     expect(probeGone(false, [{ tag: "progress" }])).toEqual({ emptied: false });
     expect(probeGone(false, [{ tag: "div", contents: true, children: [{ text: "Still here" }] }])).toEqual({ emptied: false });
     expect(probeGone(false, [{ tag: "div", shown: false, children: [{ tag: "div", contents: true, children: [{ text: "Hidden" }] }] }])).toEqual({ emptied: true });
+    expect(probeGone(false, [{ tag: "div", contents: true, hidden: true, children: [{ text: "Hidden" }] }])).toEqual({ emptied: true });
   });
 });

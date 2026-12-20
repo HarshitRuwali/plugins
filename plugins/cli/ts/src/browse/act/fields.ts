@@ -394,16 +394,16 @@ export const NOTHING_SHOWN = `(doc) => {
     const box = node.getBoundingClientRect();
     return box.width > 0 && box.height > 0;
   };
-  const display = (node) => {
+  const style = (node) => {
     try {
-      return doc.defaultView.getComputedStyle(node).display;
+      return doc.defaultView.getComputedStyle(node);
     } catch (error) {
-      return "";
+      return null;
     }
   };
   const boxHolder = (node) => {
     let at = node;
-    while (at && at.nodeType === 1 && display(at) === "contents") at = at.parentElement || (at.parentNode && at.parentNode.host);
+    while (at && at.nodeType === 1 && style(at)?.display === "contents") at = at.parentElement || (at.parentNode && at.parentNode.host);
     return at && at.nodeType === 1 ? at : null;
   };
   const pending = doc.body ? [doc.body] : [];
@@ -411,8 +411,9 @@ export const NOTHING_SHOWN = `(doc) => {
     if (seen > 50000) return false;
     const node = pending.pop();
     if (node.nodeType === 3) {
-      const owner = boxHolder(node.parentElement || (node.parentNode && node.parentNode.host));
-      if (!node.data.trim() || !owner || !visible(owner)) continue;
+      const parent = node.parentElement || (node.parentNode && node.parentNode.host);
+      const owner = boxHolder(parent);
+      if (!node.data.trim() || !owner || !visible(owner) || (parent && style(parent)?.visibility === "hidden")) continue;
       const range = doc.createRange();
       range.selectNodeContents(node);
       if (range.getClientRects().length > 0) return false;
