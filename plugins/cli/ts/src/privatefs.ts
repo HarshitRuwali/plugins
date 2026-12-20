@@ -137,6 +137,15 @@ export function takeLock(name: string, dir: Dir): number | undefined {
   return undefined;
 }
 
+export function takeLockWaiting(name: string, dir: Dir, waitMs: number): number | undefined {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const lock = takeLock(name, dir);
+    if (lock !== undefined || Date.now() >= until) return lock;
+    sleepMs(LOCK_RETRY_MS);
+  }
+}
+
 export function takeLockRetrying(name: string, dir: Dir): number | undefined {
   for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
     const lock = takeLock(name, dir);

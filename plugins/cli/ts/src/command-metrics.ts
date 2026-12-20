@@ -71,6 +71,8 @@ export const TS_ONLY_FLAGS: readonly string[] = [
   "snapshot_paired_unstable",
   "stale_ref_after_open",
   "tab_close_interrupted",
+  "tab_cloned",
+  "tab_clone_unpaired",
   "tab_readopted_after_restart",
   "tab_blank_url_kept",
   "popup_adopted",

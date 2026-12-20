@@ -35,7 +35,7 @@ import { scrolls as readScrolls } from "../read/scroll.ts";
 import { applyReadDelta, textArgs } from "./read-page.ts";
 import { parseReadUrls } from "./read-urls.ts";
 import { wantsShow } from "./core.ts";
-import { cmdTab } from "./tabs.ts";
+import { cmdTab, TAB_FLAGS } from "./tabs.ts";
 import { splitlines, trimSpace } from "../../util/space.ts";
 import { groupThousands } from "../../util/numbers.ts";
 import { codePointCount } from "../../util/codepoints.ts";
@@ -789,9 +789,9 @@ async function runBatch(ctx: Ctx, argv: string[]): Promise<Result> {
     if (!PURE_READ_AFTER.has(cmd)) return true;
     if (cmd === "tab") {
       try {
-        const [tabOpts, tabArgs] = parse(argv, { "--label": "value", "--show": "bool", "--background": "bool", "--profile": "value", "--lean": "bool", "--instant-motion": "bool" });
+        const [tabOpts, tabArgs] = parse(argv, TAB_FLAGS);
         const action = tabArgs[0] ?? "list";
-        return action === "new" || action === "close" || action === "active" || wantsShow(ctx, { ...lineOpts, ...tabOpts });
+        return action === "new" || action === "clone" || action === "close" || action === "active" || wantsShow(ctx, { ...lineOpts, ...tabOpts });
       } catch {
         return true;
       }
