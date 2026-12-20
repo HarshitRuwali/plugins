@@ -168,12 +168,25 @@ describe("the page's view of a drop", () => {
     expect((after()?.["ends"] as DropEnd[]).map((end) => end.which)).toEqual(["source"]);
   });
 
+  test("a text or value too long to send whole is sent as nothing", () => {
+    const item = FakeNode.of("DIV", "Item");
+    const zone = FakeNode.of("SECTION", "Zone", { "data-v": "a" });
+    FakeNode.of("BODY", "", {}, FakeNode.of("DIV", "", {}, item), zone);
+    before(item, zone);
+    zone.own = "x".repeat(4001);
+    zone.attrs["data-v"] = "y".repeat(4001);
+    const target = (after()?.["ends"] as DropEnd[]).find((end) => end.which === "target");
+    expect(target?.text).toEqual({ from: "Zone", to: null });
+    expect(target?.after).toEqual({ "data-v": null });
+  });
+
   test("nothing stored means nothing to compare", () => {
     expect(after()).toBeNull();
   });
 });
 
 describe("drop lines in the change report", () => {
+  const VIEW: View = { target: "T", loader: "L", url: "https://x/", title: "X", entries: [], containers: new Set() };
   const SWAP: DropList = { at: 1, was: 2, now: 2, fromCount: 2, toCount: 2, from: ["A", "B"], to: ["B", "A"] };
 
   test("a reordered list shows the span that changed", () => {
@@ -207,6 +220,24 @@ describe("drop lines in the change report", () => {
     }
   });
 
+  test("a value too long to send whole is never shown in part", () => {
+    const line = dropEndLine({ which: "target", text: { from: "Zone", to: null }, before: { "data-v": "a" }, after: { "data-v": null } }, "#t") as string;
+    expect(line).toBe('~ drop target #t: text changed (too long to show); data-v "a" → (too long to show)');
+    expect(dropListLine({ at: 1, was: 2, now: 2, fromCount: 2, toCount: 2, from: [null, "B"], to: ["B", null] })).toBe('~ list items 1–2 of 2: (too long to show), "B" → "B", (too long to show)');
+  });
+
+  test("a secret in a class value is masked before the value is split into names", () => {
+    addSecret("shared private-value");
+    try {
+      const report = diff(VIEW, VIEW, []);
+      report.content = [dropEndLine({ which: "target", text: null, before: { class: "zone" }, after: { class: "zone shared private-value" } }, "#t") as string];
+      expect(renderReport(report)).not.toContain("private");
+      expect(JSON.stringify(asData(report))).not.toContain("private");
+    } finally {
+      clearSecrets();
+    }
+  });
+
   test("long class names are clipped like other values", () => {
     const line = dropEndLine({ which: "target", text: null, before: { class: "a" }, after: { class: `a ${"x".repeat(90)}` } }, "#t") as string;
     expect(line).toBe(`~ drop target #t: class +${"x".repeat(39)}…`);
@@ -226,8 +257,7 @@ describe("drop lines in the change report", () => {
   });
 
   test("the lines replace changes: none and reach --json", () => {
-    const view: View = { target: "T", loader: "L", url: "https://x/", title: "X", entries: [], containers: new Set() };
-    const report = diff(view, view, []);
+    const report = diff(VIEW, VIEW, []);
     expect(renderReport(report)).toBe("changes: none");
     report.content = [dropListLine(SWAP)];
     expect(renderReport(report)).toBe('changes:\n~ list items 1–2 of 2: "A", "B" → "B", "A"');

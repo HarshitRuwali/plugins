@@ -262,8 +262,8 @@ export function dropPoint(box: Box, source: readonly [number, number], side: str
 
 export type ListPlace = { from: number; count: number };
 export type DropWatch = { frame: string; place: ListPlace | null };
-export type DropEnd = { which: "target" | "source"; text: { from: string; to: string } | null; before: Record<string, string>; after: Record<string, string> };
-export type DropList = { at: number; was: number; now: number; fromCount: number; toCount: number; from: string[]; to: string[]; single?: { text: string; from: number; to: number } };
+export type DropEnd = { which: "target" | "source"; text: { from: string | null; to: string | null } | null; before: Record<string, string | null>; after: Record<string, string | null> };
+export type DropList = { at: number; was: number; now: number; fromCount: number; toCount: number; from: (string | null)[]; to: (string | null)[]; single?: { text: string | null; from: number; to: number } };
 export type DropSeen = { position: Record<string, unknown> | null; list: DropList | null; ends: DropEnd[] };
 
 export const MAX_DROP_PARTS = 6;
@@ -292,22 +292,28 @@ export async function listAfter(page: Page, before: DropWatch): Promise<DropSeen
   return { position, list: isRecord(found["list"]) ? (found["list"] as DropList) : null, ends: Array.isArray(found["ends"]) ? (found["ends"] as DropEnd[]) : [] };
 }
 
-function shownTexts(texts: readonly string[], count: number): string {
+export const TOO_LONG = "(too long to show)";
+
+function shownText(text: string | null): string {
+  return text === null ? TOO_LONG : quoted(runLabel(text));
+}
+
+function shownTexts(texts: readonly (string | null)[], count: number): string {
   if (count === 0) return "nothing";
   const more = count > texts.length ? `, … ${count - texts.length} more` : "";
-  return texts.map((text) => quoted(runLabel(text))).join(", ") + more;
+  return texts.map(shownText).join(", ") + more;
 }
 
 export function dropListLine(list: DropList): string {
-  if (list.single) return `~ list: ${quoted(runLabel(list.single.text))} moved from item ${list.single.from} to item ${list.single.to} of ${list.now}`;
+  if (list.single) return `~ list: ${shownText(list.single.text)} moved from item ${list.single.from} to item ${list.single.to} of ${list.now}`;
   const last = list.at + Math.max(list.fromCount, list.toCount) - 1;
   const where = last > list.at ? `items ${list.at}–${last}` : `item ${list.at}`;
   const of = list.now === list.was ? `of ${list.now}` : `of ${list.now} (was ${list.was})`;
   return `~ list ${where} ${of}: ${shownTexts(list.from, list.fromCount)} → ${shownTexts(list.to, list.toCount)}`;
 }
 
-function classes(value: string | undefined): string[] {
-  return (value ?? "").split(/\s+/u).filter((name) => name !== "");
+function classes(value: string | null | undefined): string[] {
+  return squashed(redact(value ?? "")).split(" ").filter((name) => name !== "");
 }
 
 export function changedWords(before: string, after: string): { from: string; to: string } | null {
@@ -323,9 +329,11 @@ export function changedWords(before: string, after: string): { from: string; to:
 
 export function dropEndLine(end: DropEnd, label: string): string | null {
   const parts: string[] = [];
-  const shown = (text: string) => quoted(runLabel(text));
-  const changed = end.text === null ? null : changedWords(squashed(redact(end.text.from)), squashed(redact(end.text.to)));
-  if (changed !== null) {
+  const shown = shownText;
+  const { from: wasText, to: nowText } = end.text ?? { from: "", to: "" };
+  const changed = wasText === null || nowText === null ? null : changedWords(squashed(redact(wasText)), squashed(redact(nowText)));
+  if (wasText === null || nowText === null) parts.push(`text changed ${TOO_LONG}`);
+  else if (changed !== null) {
     const { from, to } = changed;
     parts.push(from === "" ? `gained ${shown(to)}` : to === "" ? `lost ${shown(from)}` : `${shown(from)} → ${shown(to)}`);
   }
@@ -338,7 +346,7 @@ export function dropEndLine(end: DropEnd, label: string): string | null {
     const before = end.before[name];
     const after = end.after[name];
     if (before === after) continue;
-    if (before === undefined) parts.push(`+${name}=${shown(after as string)}`);
+    if (before === undefined) parts.push(`+${name}=${shown(after as string | null)}`);
     else if (after === undefined) parts.push(`-${name}`);
     else parts.push(`${name} ${shown(before)} → ${shown(after)}`);
   }

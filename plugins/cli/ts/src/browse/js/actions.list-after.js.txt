@@ -6,12 +6,12 @@
   const LONGEST = 4000;
   const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
   const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
-  const clip = (text) => (text.length > LONGEST ? text.slice(0, LONGEST) : text);
+  const clip = (text) => (text !== null && text.length <= LONGEST ? text : null);
   const marks = (n) => {
     const kept = {};
     for (const attr of Array.from(n.attributes)) {
       const name = attr.name;
-      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = attr.value.slice(0, LONGEST);
+      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = clip(attr.value);
     }
     return kept;
   };
