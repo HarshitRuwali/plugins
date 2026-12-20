@@ -46,6 +46,7 @@ export type Report = {
   back?: string[];
   text?: TextBlock | null;
   notes?: string | null;
+  content?: string[];
   unsettled?: boolean;
   error?: string | null;
   dialogs?: DialogSeen[];

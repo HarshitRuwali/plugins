@@ -180,6 +180,7 @@ export function renderReportLines(report: Report, beforeKnown = true): ReportLin
   if (text) for (const line of textBlock(text)) lines.push({ text: line, refs: text.refs.filter((ref) => line.includes(`[@${ref}]`)) });
   const changedRefs: string[][] = [];
   changedLines(report.changed, parents, changedRefs).forEach((line, index) => lines.push({ text: line, refs: changedRefs[index] ?? [] }));
+  for (const line of report.content ?? []) plain(line);
   const gone = new Set(again.map(([old]) => old.ref));
   const removed = report.removed.filter((row) => !gone.has(row.ref));
   if (removed.length <= MAX_REMOVED_LINES) for (const row of removed) plain(`- ${row.line}`);
@@ -228,6 +229,7 @@ export function asData(report: Report): Record<string, unknown> {
     rerendered: (report.rerendered ?? []).map(([old, now]) => ({ ref: now.ref, was: old.ref })),
   };
   if (report.notes) data.notes = report.notes;
+  if (report.content && report.content.length) data.content = report.content;
   if (report.text) data.text = { lines: report.text.lines, more: truthy(report.text.more), where: report.text.where || null };
   if (report.unsettled) data.unsettled = true;
   if (report.error) data.error = report.error;

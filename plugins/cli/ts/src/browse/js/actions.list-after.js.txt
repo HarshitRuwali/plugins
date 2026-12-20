@@ -1,9 +1,62 @@
 () => {
-  const spot = globalThis.ardiaDragList;
+  const drop = globalThis.ardiaDragList;
   globalThis.ardiaDragList = null;
-  if (!spot || !spot.list.isConnected) return null;
+  if (!drop) return null;
+  const SHOWN = 6;
+  const LONGEST = 200;
   const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
-  const items = Array.from(spot.list.children).filter((n) => n.tagName === spot.tag);
-  const hits = items.filter((n) => key(n) === spot.text);
-  return hits.length === 1 ? { to: items.indexOf(hits[0]) + 1, count: items.length } : null;
+  const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
+  const clip = (text) => (text.length > LONGEST ? text.slice(0, LONGEST) : text);
+  const marks = (n) => {
+    const kept = {};
+    for (const attr of Array.from(n.attributes)) {
+      const name = attr.name;
+      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = attr.value.slice(0, LONGEST);
+    }
+    return kept;
+  };
+  const span = (was, now, same) => {
+    let start = 0;
+    while (start < was.length && start < now.length && same(was[start], now[start])) start += 1;
+    if (start === was.length && start === now.length) return null;
+    let end = 0;
+    while (end < was.length - start && end < now.length - start && same(was[was.length - 1 - end], now[now.length - 1 - end])) end += 1;
+    return { start, from: was.slice(start, was.length - end), to: now.slice(start, now.length - end) };
+  };
+  const found = { position: null, list: null, ends: [] };
+  const spot = drop.list;
+  if (spot && spot.list.isConnected) {
+    const items = Array.from(spot.list.children).filter((n) => n.tagName === spot.tag);
+    const texts = items.map(key);
+    if (spot.text !== null) {
+      const hits = texts.filter((text) => text === spot.text);
+      if (hits.length === 1) found.position = { to: texts.indexOf(spot.text) + 1, count: items.length };
+    }
+    const reordered = spot.items.length === texts.length && [...spot.items].sort().join("\n") === [...texts].sort().join("\n");
+    const moved = reordered ? span(spot.items, texts, (a, b) => a === b) : null;
+    if (moved) {
+      found.list = {
+        at: moved.start + 1, was: spot.items.length, now: texts.length, fromCount: moved.from.length, toCount: moved.to.length,
+        from: moved.from.slice(0, SHOWN).map(clip), to: moved.to.slice(0, SHOWN).map(clip),
+      };
+      const [was, now] = [moved.from, moved.to];
+      const last = was.length - 1;
+      if (was.length > 2 && was.slice(1).every((text, at) => text === now[at]) && was[0] === now[last]) found.list.single = { text: clip(was[0]), from: moved.start + 1, to: moved.start + 1 + last };
+      else if (was.length > 2 && now.slice(1).every((text, at) => text === was[at]) && now[0] === was[last]) found.list.single = { text: clip(now[0]), from: moved.start + 1 + last, to: moved.start + 1 };
+    }
+  }
+  for (const end of drop.ends) {
+    if (!end.node.isConnected || (found.list && spot.list.contains(end.node))) continue;
+    const words = (text) => (text ? text.split(" ") : []);
+    const changed = span(words(end.text), words(shown(end.node)), (a, b) => a === b);
+    const now = marks(end.node);
+    if (!changed && JSON.stringify(now) === JSON.stringify(end.marks)) continue;
+    found.ends.push({
+      which: end.which,
+      text: changed ? { from: clip(changed.from.join(" ")), to: clip(changed.to.join(" ")) } : null,
+      before: end.marks,
+      after: now,
+    });
+  }
+  return found;
 }

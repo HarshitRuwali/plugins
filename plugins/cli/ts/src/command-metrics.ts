@@ -75,6 +75,7 @@ export const TS_ONLY_FLAGS: readonly string[] = [
   "tab_blank_url_kept",
   "drag_interception_unavailable",
   "drag_synthetic",
+  "drag_drop_changes",
   "edit_cell",
   "fill_otp",
   "hover_revealed",

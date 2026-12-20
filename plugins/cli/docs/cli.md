@@ -591,7 +591,14 @@ target's middle as the line between "before" and "after") the source takes the t
 target, when both are the same kind of element and it's a list row (`li`, `tr`, a `listitem`, `row`, `option` or
 `treeitem`), the draggable itself or inside `aria-roledescription="sortable"`, and its text is unique among its
 siblings. After the change report it finds that text again and the answer says `moved to 5 of 5 (was 4)` or `the
-order didn't change: still 2 of 3` (`--json`: `position`), so the agent needn't read the list again. With `--humanize` the
+order didn't change: still 2 of 3` (`--json`: `position`), so the agent needn't read the list again. The change report
+also shows what the drop did outside the interactive snapshot, which compares refs and never sees an order or the text
+of a plain `div` (`--json`: `content`): the list's items whose text order changed, as one move (`~ list: "Alpha" moved
+from item 1 to item 3 of 4`) or the span before and after (`~ list items 1–2 of 2: "A", "B" → "B", "A"`, also when the
+page swapped the items' text rather than moving them), and, when the list didn't just reorder, the drop target's and
+the source's rendered text, classes and `aria-*`, `data-*` and `hidden` attributes, compared after the drag
+(`~ drop target #zone: "Drop here" → "Dropped!"; class +filled`). An end the page removed, or one whose ref already
+changed in the report, is left out, so a drag that changed nothing still says `changes: none`. With `--humanize` the
 path is the same curved one a mouse drag takes; without it, it's one move. If the page started a drag (a trusted
 `dragstart` that wasn't cancelled) but the handover hasn't come by the release, it waits up to 1.5 s for it. On the way
 out, always, one shielded cleanup that the command waits for (also when it's cancelled), so nothing it sends can land

@@ -4,7 +4,7 @@ import { opaqueSlot } from "../opaque.ts";
 import os from "node:os";
 import path from "node:path";
 import { click, hover, mouseClickAt, mouseClickBatch, mouseStroke, type Position, tap, TOUCH_OFF } from "../act/pointer.ts";
-import { drag, listAfter, listBefore } from "../act/drag.ts";
+import { drag, dropLines, listAfter, listBefore } from "../act/drag.ts";
 import { uploadFiles } from "../act/upload.ts";
 import { hoverResult, markOverlays, revealedAfter } from "../act/reveal.ts";
 import { choose, comboKind, fieldFacts, fieldFactsWithIdent, fill, fillBatchField, type Filled, type Item, plain, select, selectAt, setChecked, settledSuggestions, SUGGESTION_HINT_WAIT, type TargetGuard, typeText, uniqueMatch, unwatchSuggestions, watchSuggestions } from "../act/fields.ts";
@@ -773,11 +773,22 @@ async function cmdDrag(ctx: Ctx, argv: string[]): Promise<Result> {
   const [page, source] = await resolve(ctx, args[0] as string);
   const [targetPage, target] = await resolve(ctx, args[1] as string);
   if (targetPage !== page) throw new BrowseError("Both ends of a drag must be in the same tab");
-  const listed = await listBefore(page, source, target);
+  const watch = await listBefore(page, source, target);
   const [outcome, report] = await observe(ctx, page, () => drag(page, source, target, humanizing(ctx, options), side, Boolean(options["synthetic"])));
-  if (listed) {
-    const position = await listAfter(page, source.frame, listed);
-    if (position) outcome["position"] = position;
+  const seen = watch ? await listAfter(page, watch) : null;
+  if (seen?.position) outcome["position"] = seen.position;
+  if (seen && report) {
+    const changedRefs = new Set(report.changed.map(([, now]) => now.ref));
+    const covered = new Set((["source", "target"] as const).filter((which) => {
+      const element = which === "source" ? source : target;
+      const known = ctx.state.knownRef(page, element.frame, element.backendId);
+      return known !== null && changedRefs.has(known.id);
+    }));
+    const lines = dropLines(seen, { source: args[0] as string, target: args[1] as string }, covered);
+    if (lines.length > 0) {
+      report.content = lines;
+      flag("drag_drop_changes", true);
+    }
   }
   return attach(new Result({ dragged: args[0], to: args[1], ...outcome }, dragText(outcome)), report);
 }

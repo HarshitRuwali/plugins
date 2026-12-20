@@ -61,7 +61,7 @@ export const FLAGS = new Set([
   "did_you_mean", "perf_crux", "logpoint_source_mapped",
   "find_visible_text_match", "find_within", "act_within", "borrowed_nav_tracked",
   "batch_parallel", "batch_ref_healed", "batch_ref_ambiguous", "batch_ref_missing", "here", "here_read", "form", "query", "query_fields", "read_urls", "find_is", "field_label_fallback", "script_steps_shown", "snapshot_lean_trimmed", "help_in_daemon", "read_urls_deadline", "batch_ref_not_followed",
-  "drag_interception_unavailable", "drag_synthetic", "edit_cell", "fill_otp", "hover_revealed", "mcp_session_registered",
+  "drag_interception_unavailable", "drag_synthetic", "drag_drop_changes", "edit_cell", "fill_otp", "hover_revealed", "mcp_session_registered",
   "script_display_capped", "script_display_refused", "fill_otp_profile", "snapshot_child_frames", "lean_mode", "instant_motion",
 ]);
 export const SAFETY_FLAGS = new Set([

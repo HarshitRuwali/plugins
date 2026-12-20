@@ -1,4 +1,17 @@
 (source, target) => {
+  const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
+  const marks = (n) => {
+    const kept = {};
+    for (const attr of Array.from(n.attributes)) {
+      const name = attr.name;
+      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = attr.value.slice(0, 200);
+    }
+    return kept;
+  };
+  const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
+  const ends = [target, source].filter((n, at, all) => all.indexOf(n) === at).map((node) => ({ node, which: node === target ? "target" : "source", text: shown(node), marks: marks(node) }));
+  const drop = { ends, list: null };
+  globalThis.ardiaDragList = drop;
   let item = source;
   while (item.parentElement && !item.parentElement.contains(target)) item = item.parentElement;
   const list = item.parentElement;
@@ -12,9 +25,9 @@
   const sortable = /^(LI|TR|OPTION|DT)$/.test(item.tagName) || ["listitem", "row", "option", "treeitem"].includes(role)
     || carrier === item || !!source.closest("[aria-roledescription*=sortable i]");
   if (!sortable) return null;
-  const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
+  const texts = items.map(key);
   const text = key(item);
-  if (!text || items.filter((n) => key(n) === text).length !== 1) return null;
-  globalThis.ardiaDragList = { list, tag: item.tagName, text };
+  drop.list = { list, tag: item.tagName, items: texts, text: text && texts.filter((each) => each === text).length === 1 ? text : null };
+  if (drop.list.text === null) return null;
   return { from: items.indexOf(item) + 1, count: items.length };
 }

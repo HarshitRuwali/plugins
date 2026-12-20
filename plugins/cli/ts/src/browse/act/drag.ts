@@ -1,11 +1,14 @@
 import { Cancelled, shield, untilCancelled } from "../cdp/cancel.ts";
 import { TimedOut, within } from "../changes/observe.ts";
+import { runLabel } from "../changes/text.ts";
 import { BrowseError, Gated, NOT_YET_REASONS, OutcomeUnknown } from "../daemon-errors.ts";
 import { inputOf } from "../input/input.ts";
 import { roundCoordinate } from "../input/human.ts";
 import { ACTIONS_INPUT_WATCH, ACTIONS_LIST_AFTER, ACTIONS_LIST_BEFORE } from "../js/index.ts";
 import { flag } from "../metrics.ts";
+import { quoted } from "../snapshot/render.ts";
 import type { Element, Page } from "../state/page.ts";
+import { isRecord } from "../../util/plain-values.ts";
 import { asRecord, type Counts, expectInput, inputCounts } from "./common.ts";
 import { type Box, CLEANUP_TIMEOUT, elementBox, targetPoint } from "./pointer.ts";
 
@@ -257,25 +260,88 @@ export function dropPoint(box: Box, source: readonly [number, number], side: str
 }
 
 export type ListPlace = { from: number; count: number };
+export type DropWatch = { frame: string; place: ListPlace | null };
+export type DropEnd = { which: "target" | "source"; text: { from: string; to: string } | null; before: Record<string, string>; after: Record<string, string> };
+export type DropList = { at: number; was: number; now: number; fromCount: number; toCount: number; from: string[]; to: string[]; single?: { text: string; from: number; to: number } };
+export type DropSeen = { position: Record<string, unknown> | null; list: DropList | null; ends: DropEnd[] };
 
-export async function listBefore(page: Page, source: Element, target: Element): Promise<ListPlace | null> {
+export const MAX_DROP_PARTS = 6;
+
+export async function listBefore(page: Page, source: Element, target: Element): Promise<DropWatch | null> {
   if (source.frame !== target.frame) return null;
   const found = await page.call(ACTIONS_LIST_BEFORE, [source, target], { frame: source.frame });
-  return found !== null && typeof found === "object" && !Array.isArray(found) ? (found as ListPlace) : null;
+  return { frame: source.frame, place: isRecord(found) ? (found as ListPlace) : null };
 }
 
-export async function listAfter(page: Page, frame: string, before: ListPlace): Promise<Record<string, unknown> | null> {
+export async function listAfter(page: Page, before: DropWatch): Promise<DropSeen | null> {
   let found: unknown;
   try {
-    found = await page.call(ACTIONS_LIST_AFTER, [], { frame, read: true });
+    found = await page.call(ACTIONS_LIST_AFTER, [], { frame: before.frame, read: true });
   } catch (error) {
     if (error instanceof BrowseError) return null;
     throw error;
   }
-  if (found === null || typeof found !== "object" || Array.isArray(found)) return null;
-  flag("drag_list_position", true);
-  const after = found as Record<string, unknown>;
-  return { from: before.from, to: after["to"], count: after["count"] };
+  if (!isRecord(found)) return null;
+  let position: Record<string, unknown> | null = null;
+  const after = found["position"];
+  if (before.place !== null && isRecord(after)) {
+    flag("drag_list_position", true);
+    position = { from: before.place.from, to: after["to"], count: after["count"] };
+  }
+  return { position, list: isRecord(found["list"]) ? (found["list"] as DropList) : null, ends: Array.isArray(found["ends"]) ? (found["ends"] as DropEnd[]) : [] };
+}
+
+function shownTexts(texts: readonly string[], count: number): string {
+  if (count === 0) return "nothing";
+  const more = count > texts.length ? `, … ${count - texts.length} more` : "";
+  return texts.map((text) => quoted(runLabel(text))).join(", ") + more;
+}
+
+export function dropListLine(list: DropList): string {
+  if (list.single) return `~ list: ${quoted(runLabel(list.single.text))} moved from item ${list.single.from} to item ${list.single.to} of ${list.now}`;
+  const last = list.at + Math.max(list.fromCount, list.toCount) - 1;
+  const where = last > list.at ? `items ${list.at}–${last}` : `item ${list.at}`;
+  const of = list.now === list.was ? `of ${list.now}` : `of ${list.now} (was ${list.was})`;
+  return `~ list ${where} ${of}: ${shownTexts(list.from, list.fromCount)} → ${shownTexts(list.to, list.toCount)}`;
+}
+
+function classes(value: string | undefined): string[] {
+  return (value ?? "").split(/\s+/u).filter((name) => name !== "");
+}
+
+export function dropEndLine(end: DropEnd, label: string): string | null {
+  const parts: string[] = [];
+  const shown = (text: string) => quoted(runLabel(text));
+  if (end.text !== null) {
+    const { from, to } = end.text;
+    parts.push(from === "" ? `gained ${shown(to)}` : to === "" ? `lost ${shown(from)}` : `${shown(from)} → ${shown(to)}`);
+  }
+  const was = classes(end.before["class"]);
+  const now = classes(end.after["class"]);
+  const toggled = [...now.filter((name) => !was.includes(name)).map((name) => `+${name}`), ...was.filter((name) => !now.includes(name)).map((name) => `-${name}`)];
+  if (toggled.length > 0) parts.push(`class ${toggled.join(" ")}`);
+  const names = [...new Set([...Object.keys(end.before), ...Object.keys(end.after)])].filter((name) => name !== "class").sort();
+  for (const name of names) {
+    const before = end.before[name];
+    const after = end.after[name];
+    if (before === after) continue;
+    if (before === undefined) parts.push(`+${name}=${shown(after as string)}`);
+    else if (after === undefined) parts.push(`-${name}`);
+    else parts.push(`${name} ${shown(before)} → ${shown(after)}`);
+  }
+  if (parts.length === 0) return null;
+  const kept = parts.length > MAX_DROP_PARTS ? [...parts.slice(0, MAX_DROP_PARTS - 1), `… ${parts.length - MAX_DROP_PARTS + 1} more`] : parts;
+  return `~ ${end.which === "target" ? "drop target" : "dragged"} ${label}: ${kept.join("; ")}`;
+}
+
+export function dropLines(seen: DropSeen, labels: Readonly<Record<DropEnd["which"], string>>, covered: ReadonlySet<DropEnd["which"]> = new Set()): string[] {
+  const lines = seen.list !== null ? [dropListLine(seen.list)] : [];
+  for (const end of seen.ends) {
+    if (covered.has(end.which)) continue;
+    const line = dropEndLine(end, labels[end.which]);
+    if (line !== null) lines.push(line);
+  }
+  return lines;
 }
 
 export function interceptionMissing(error: Gated): boolean {
