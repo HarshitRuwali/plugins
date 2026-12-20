@@ -490,12 +490,12 @@ export class Page {
     const session = options.session ?? top;
     if (session === null || top === null) throw new BrowseError(DETACHED, null, "tab_detached");
     this.state.noteUsed(this.targetId);
-    if (options.inputEvent) this.state.noteInput(this.targetId);
     if (this.crashed && !CRASH_SAFE.has(method)) throw new BrowseError(CRASHED, null, "tab_crashed");
     if (this.unansweredAt && monotonic() - this.unansweredAt < BUSY_MEMORY && !BUSY_SAFE.has(method)) await this.stillBusy(method);
     options.guard?.();
     if (this.session !== top) throw new BrowseError(DETACHED, null, "tab_detached");
     if (session !== top && !this.oopifs.has(session)) throw new BrowseError(FRAME_GONE, null, "frame_gone");
+    if (options.inputEvent) this.state.noteInput(this.targetId);
     const limit = options.timeout ?? 30;
     const timeout = options.inputEvent && this.state.scriptsRunning > 0 ? Math.min(limit, SCRIPT_INPUT_ACK) : limit;
     const dropped = new AbortController();

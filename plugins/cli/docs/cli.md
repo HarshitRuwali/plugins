@@ -704,7 +704,9 @@ uses (reserved through the tab registry; the answer says which stayed open); the
 socket. A popup counts as opened by this session when the session's own input opened it: Chromium names the tab it came
 from, and the session sent that tab a click, key press, touch or typed text within the last 5 s, the time Chromium's
 user activation lasts. It is recorded and closed like the session's other tabs, and a script's popup handle is
-`owned`. A popup a page opens without that input, or after the user's own click, stays the user's. Telemetry:
+`owned`. A popup a page opens without that input stays the user's, and so does one from the user's own click once
+5 s have passed since the session's last input to that tab: inside that window the session can't tell its input from
+the user's. Telemetry:
 `popup_adopted` is set on a command during which the session took a popup this way. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
 session is closing), with the `tab-…` id `ardia windows` prints when the app reports the tab's target, and which
 session opened or uses each. `tab clone [--tab t] [--foreground] [--fresh]` forks the user's tab (the focused window's

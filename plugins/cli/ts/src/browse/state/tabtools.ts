@@ -305,6 +305,7 @@ async function sendTabInput(page: Page, actionLabel: string, params: Record<stri
   const tab = await appTabOf(page.state, page);
   if (tab === null) return false;
   try {
+    page.state.noteInput(page.targetId);
     const reply = record(await appCall(page.state, TAB_INPUT_METHOD, { tab, ...params }, INPUT_TIMEOUT));
     const ok = expectSent ? reply["sent"] === true : reply["acked"] === true;
     if (ok) {
@@ -360,6 +361,7 @@ export async function nativeMouseClickBatch(
   const label = options.mode === "stroke" ? "mouse stroke" : "mouse click-batch";
   const timeout = Math.max(INPUT_TIMEOUT, Math.ceil((points.length * delayMs) / 1000) + INPUT_TIMEOUT);
   try {
+    page.state.noteInput(page.targetId);
     const reply = record(
       await appCall(
         page.state,

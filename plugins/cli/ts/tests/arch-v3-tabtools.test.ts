@@ -182,18 +182,20 @@ describe("tabs.input CLI integration", () => {
       return { error: { code: "unknown_method", message: "unknown" } };
     });
     try {
-      const { page, cdpCalls } = makeFakePage(sock.dir, { hidden: true });
+      const { state, page, cdpCalls } = makeFakePage(sock.dir, { hidden: true });
       expect(await page.takesInput()).toBe(false);
       await expect(page.requireVisible()).rejects.toMatchObject({ code: "tab_hidden" });
 
       const input = page.input as Input;
       let inputFlag: unknown;
+      expect(state.inputAt.has("T1")).toBe(false);
       await begin({ argv: ["click"] }, async (m) => {
         await input.pointer.click(120, 80, "left", 1, false);
         inputFlag = m.values.get("tab_input_used");
       });
       expect(inputFlag).toBe(true);
       expect(cdpCalls).toHaveLength(0);
+      expect(state.inputAt.has("T1")).toBe(true);
 
       expect(await nativeMouseClick(page, 120, 80, "left", 2)).toBe(true);
       expect(await nativeWheel(page, 120, 80, 0, 240)).toBe(true);
@@ -729,14 +731,16 @@ describe("tabs.act clickBatch native fast path and fallback caching", () => {
       return { error: { code: "unknown_method", message: "unknown" } };
     });
     try {
-      const { page, cdpCalls } = makeFakePage(okSock.dir, { hidden: true });
+      const { state, page, cdpCalls } = makeFakePage(okSock.dir, { hidden: true });
       let inputFlag: unknown;
+      expect(state.inputAt.has("T1")).toBe(false);
       await begin({ argv: ["mouse"] }, async (m) => {
         await mouseClickBatch(page, [[10, 20], [30, 40]], { button: "left", count: 1, delayMs: 5 });
         inputFlag = m.values.get("tab_input_used");
       });
       expect(inputFlag).toBe(true);
       expect(cdpCalls).toHaveLength(0);
+      expect(state.inputAt.has("T1")).toBe(true);
       expect((page.input as Input).pointer.position).toEqual([30, 40]);
 
       await mouseStroke(page, [[5, 6], [7, 8], [9, 10]], { button: "left", delayMs: 0 });

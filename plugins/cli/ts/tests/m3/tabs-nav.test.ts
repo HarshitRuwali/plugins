@@ -361,6 +361,14 @@ describe("a popup the session's own input opened", () => {
     expect(popupRow(late.state)?.openedBySession).toBe(true);
   });
 
+  test("input that never reaches the page doesn't claim a popup", async () => {
+    const { state, page } = await sessionTab(listingPopup());
+    page.crashed = true;
+    expect(await failure(click(page))).toMatchObject({ code: "tab_crashed" });
+    popupOpens(state);
+    expect(popupRow(state)?.openedBySession).toBe(false);
+  });
+
   test("input on another tab doesn't claim the popup of a tab the session didn't touch", async () => {
     const { state, page } = await sessionTab(listingPopup());
     await click(page);
