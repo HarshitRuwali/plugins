@@ -219,6 +219,14 @@ dropped `--port` still counts as a test endpoint for telemetry, so nothing is se
 (`ardia: windows doesn't take --timeout`). For `browse` the flags go to the front of browse's own
 arguments, where its parser reads them; `browse` takes `--port`, `--ws`, `--data-dir` and `--json`, not `--timeout`.
 
+A bare number given to `--timeout` is seconds: `ardia call --timeout 60`, `ardia on --timeout 60` and, since
+ardia#12617, every browse command whose help shows `30s` or `2m` (`script`, `repl`, `eval`, `cdp`, `cdp wait`, `tool`,
+`flow run`, `record --timeout`/`--idle`, `perf --duration`, `read-urls`). Those also take `500ms`, `30s` and `2m`. A
+bare number above 600 is refused with "Add a unit: 90000ms for milliseconds, or 30s, 2m", since it was most likely
+written for the milliseconds these commands used to read, so no older call silently waits a different time. MCP's
+`timeoutMs` passes `--timeout <n>ms`. `wait`, `read`, `read --scroll` and `ardia mcp --timeout` keep agent-browser's
+milliseconds, and `--idle-timeout` keeps raw milliseconds, as their help says.
+
 Each has an environment variable, and a flag wins over it: `ARDIA_PORT`, `ARDIA_WS`, `ARDIA_DATA_DIR`. The
 endpoint comes from `--ws`, else `--port`, else `$ARDIA_WS`, else `$ARDIA_PORT`, else `$ARDIA_CDP_URL`, else
 `<data dir>/Chromium/ArdiaControl.json` (see How it finds Ardia). For `browse`, `ARDIA_WS` or `ARDIA_PORT` is

@@ -1,6 +1,6 @@
 import { BrowseError, CdpError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
-import { secondsOf } from "../limits.ts";
+import { flagSeconds } from "../script/timeout.ts";
 import { flag } from "../metrics.ts";
 import { withSignal } from "../cdp/cancel.ts";
 import { checkArgs, COLLECT, discoveryErrors, failedOutput, INVOKE_BOUND, LIST_BOUND, listingText, normalizeTools, PROBE, renderOutput, type SiteTool, siteToolsSection } from "../read/webmcp.ts";
@@ -117,8 +117,7 @@ async function cmdTool(ctx: Ctx, argv: string[]): Promise<Result> {
   if (positional.length === 0 || positional.length > 2) throw new Usage("Usage: ardia browse tool <name> ['{json args}' | -] --yes");
   const name = positional[0] as string;
   const args = parseArgs(positional[1], ctx.stdin);
-  const timeout = options["timeout"] ? secondsOf(options["timeout"] as string) : INVOKE_TIMEOUT;
-  if (timeout === undefined || timeout <= 0) throw new Usage("--timeout takes 30s, 2m or milliseconds");
+  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string) : INVOKE_TIMEOUT;
   const page = await ctx.state.page();
   const origin = originOf(page.url);
   const sender: Sender = (method, params, options) => page.send(method, params, options);

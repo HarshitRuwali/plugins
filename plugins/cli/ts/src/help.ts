@@ -9,7 +9,9 @@ const EPILOG = `Shared options go before or after the command (a flag wins over 
   --port N        plain DevTools server on 127.0.0.1:N ($ARDIA_PORT)
   --ws URL        browser WebSocket URL ($ARDIA_WS)
   --data-dir DIR  Ardia data dir ($ARDIA_DATA_DIR, else the installed app's)
-  --timeout S     and --json
+  --timeout S     how long to wait; a bare number is seconds (browse commands also take 500ms, 30s or 2m,
+                  and browse wait and read take a bare number as milliseconds)
+  --json          machine-readable output
 
 Examples:
   ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"

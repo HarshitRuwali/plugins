@@ -230,7 +230,7 @@ export function replCall(args: Record<string, unknown>): ReplCall {
 }
 
 export function replArgv(call: ReplCall, repl: boolean): string[] {
-  return ["script", ...(repl ? ["--repl"] : []), ...(repl && call.reset ? ["--reset"] : []), ...(call.timeoutMs !== undefined ? ["--timeout", String(call.timeoutMs)] : []), "-"];
+  return ["script", ...(repl ? ["--repl"] : []), ...(repl && call.reset ? ["--reset"] : []), ...(call.timeoutMs !== undefined ? ["--timeout", `${call.timeoutMs}ms`] : []), "-"];
 }
 
 const UNKNOWN_REPL_FLAG = /^(?:✗\s*)?Unknown flag: --(?:repl|reset)(?:\. Did you mean --[a-z0-9-]+\??)?(?:\s*\[code=usage(?:_error)?\])?$/u;

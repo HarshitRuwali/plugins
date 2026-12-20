@@ -673,7 +673,8 @@
       if (value === undefined || value === null || value === false) continue;
       out.push(flag);
       if (value === true) continue;
-      out.push(Array.isArray(value) ? value.map(String).join(",") : plainObject(value) ? JSON.stringify(value) : String(value));
+      if (key === "timeout" && typeof value === "number") out.push(`${value}ms`);
+      else out.push(Array.isArray(value) ? value.map(String).join(",") : plainObject(value) ? JSON.stringify(value) : String(value));
     }
     return out;
   };

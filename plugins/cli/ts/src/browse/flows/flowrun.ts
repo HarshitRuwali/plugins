@@ -8,7 +8,7 @@ import { BrowseError, Gated, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import * as flowurl from "../flowurl.ts";
 import { FLOWRUN_FETCH } from "../js/index.ts";
-import { secondsOf } from "../limits.ts";
+import { flagSeconds } from "../script/timeout.ts";
 import { count, flag } from "../metrics.ts";
 import { renderJson } from "../script/render.ts";
 import * as shaping from "../shape.ts";
@@ -330,8 +330,7 @@ export async function run(ctx: Ctx, root: string, flow: Json, options: Record<st
     return replayFlow(ctx, root, flow, values, Boolean(options["yes"]));
   }
   const shape = shaping.parseShape(options["fields"] as string | undefined, options["where"] as string[] | undefined, options["limit"] as string | undefined);
-  const timeout = options["timeout"] ? secondsOf(options["timeout"] as string) : RUN_TIMEOUT;
-  if (timeout === undefined) throw new Usage("--timeout takes 30s, 2m or milliseconds");
+  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string) : RUN_TIMEOUT;
   const request = outputRequest(flow) as Json;
   if (request["method"] !== "GET") throw new BrowseError("Flows are read-only for now; this flow's request isn't a GET, so it wasn't sent. Save it again", null, "flow_not_get");
   const url = fillUrl(request["url"], values);

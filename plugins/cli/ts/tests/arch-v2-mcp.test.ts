@@ -155,7 +155,7 @@ describe("tools/call", () => {
     const server = new McpServer({ daemon, version: "1" });
     const result = resultOf(await call(server, "tools/call", { name: "browser_repl", arguments: { code: "return 1 + 1", timeoutMs: 5000, reset: true, full: true } }));
     const sent = daemon.requests[0] as DaemonRequest;
-    expect(sent.argv).toEqual(["script", "--repl", "--reset", "--timeout", "5000", "-"]);
+    expect(sent.argv).toEqual(["script", "--repl", "--reset", "--timeout", "5000ms", "-"]);
     expect(sent.stdin).toBe("return 1 + 1");
     expect(sent.full).toBe(true);
     const text = textOf(result);
