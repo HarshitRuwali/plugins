@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { openAsBlob, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync, constants as fsConstants } from "node:fs";
 import { isatty } from "node:tty";
 import { now } from "./clock.ts";
 import { dataRoot } from "./control.ts";
@@ -11,7 +11,7 @@ import { cachedCaller } from "./caller.ts";
 import { freeText, onlyPlaceholders, scrub } from "./scrub.ts";
 import { systemInfo } from "./system-info.ts";
 import { environmentFor, loopbackUrl, readConsent, sessionId, sharingId } from "./telemetry.ts";
-import { openUsageFolder, recentCommands, recordingHome, releaseFeedbackSlot, takeFeedbackSlot, usagePath } from "./usage-store.ts";
+import { confirmFeedbackSlot, openUsageFolder, recentCommands, recordingHome, releaseFeedbackSlot, takeFeedbackSlot, usagePath } from "./usage-store.ts";
 import { cliVersion, isDevBuild } from "./version.ts";
 import { fixed } from "./util/numbers.ts";
 import { isSpace, trimSpace } from "./util/space.ts";
@@ -36,6 +36,7 @@ const OTHER_TYPES: Readonly<Record<string, string>> = {
 };
 const REQUEST_TIMEOUT_MS = 15_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
+const SENDING_LIMIT_S = (2 * REQUEST_TIMEOUT_MS + MAX_ATTACHMENTS * UPLOAD_TIMEOUT_MS) / 1000 + 60;
 const DAILY_LIMIT = 20;
 const WINDOW_S = 24 * 60 * 60;
 const LOCAL_FILE = "feedback.jsonl";
@@ -329,9 +330,36 @@ function postJson(url: string, payload: JsonObject, token?: string): Promise<[nu
   return request("POST", url, utf8(dumps(payload, "spaced")), headers, REQUEST_TIMEOUT_MS);
 }
 
+function attachmentBytes(item: Attachment): Buffer {
+  const fd = openSync(item.path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+  try {
+    const before = fstatSync(fd);
+    if (!before.isFile()) throw new Refused(`${baseName(item.path)} is no longer a regular file`);
+    if (before.size !== item.bytes) throw new Refused(`${baseName(item.path)} changed size while it was being sent`);
+    const data = Buffer.alloc(item.bytes);
+    let read = 0;
+    while (read < item.bytes) {
+      const got = readSync(fd, data, read, item.bytes - read, read);
+      if (got === 0) throw new Refused(`${baseName(item.path)} got shorter while it was being sent`);
+      read += got;
+    }
+    if (fstatSync(fd).size !== item.bytes) throw new Refused(`${baseName(item.path)} changed size while it was being sent`);
+    return data;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function upload(url: string, item: Attachment, token: string): Promise<[number, string]> {
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": item.type, "Content-Length": String(item.bytes) };
-  const [status, , failure] = await request("PUT", `${url}/files/${encodeURIComponent(item.name)}`, await openAsBlob(item.path), headers, UPLOAD_TIMEOUT_MS);
+  let data: Buffer;
+  try {
+    data = attachmentBytes(item);
+  } catch (error) {
+    if (error instanceof Refused) return [0, error.message];
+    return [0, errorText(error)];
+  }
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": item.type };
+  const [status, , failure] = await request("PUT", `${url}/files/${encodeURIComponent(item.name)}`, data, headers, UPLOAD_TIMEOUT_MS);
   return [status, failure];
 }
 
@@ -479,8 +507,10 @@ export async function runFeedback(args: FeedbackArgs): Promise<Said> {
   const reason = blocked || urlProblem;
   if (reason || base === undefined) return keep(home, entry, reason, blocked ? undefined : urlErrorCode);
   const digest = createHash("sha256").update(utf8(`${args.kind}\0${title}\0${description}`)).digest("hex").slice(0, 16);
-  const slot = home !== undefined ? takeFeedbackSlot(home, digest, DAILY_LIMIT, WINDOW_S, now()) : "ok";
+  const owner = randomUUID();
+  const slot = home !== undefined ? takeFeedbackSlot(home, digest, DAILY_LIMIT, WINDOW_S, now(), SENDING_LIMIT_S, owner) : "ok";
   if (slot === "duplicate") return { status: 0, out: ["Not sent again: the same report already went out in the last day."], err: [] };
+  if (slot === "sending") return { status: 0, out: ["Not sent again: another ardia is sending the same report right now."], err: [] };
   if (slot === "limited") return keep(home, entry, `${DAILY_LIMIT} reports already went out in the last day`);
   if (slot !== "ok") return keep(home, entry, "another ardia was updating the report count (try again)");
   let outcome: Outcome;
@@ -490,14 +520,16 @@ export async function runFeedback(args: FeedbackArgs): Promise<Said> {
     outcome = { sent: false, reason: `the network failed (${networkReason(error)})` };
   }
   if (!outcome.sent) {
-    if (home !== undefined) releaseFeedbackSlot(home, digest);
+    if (home !== undefined) releaseFeedbackSlot(home, digest, owner);
     const kept = new Map(entry);
     if (outcome.reference) kept.set("reference", outcome.reference);
     return keep(home, kept, outcome.reason);
   }
+  const recorded = home === undefined || confirmFeedbackSlot(home, digest, owner, now());
   const out = [`Sent. Reference ${outcome.reference}.`];
   out.push(outcome.issueUrl ? `Issue: ${outcome.issueUrl}` : "No public issue was opened for it; the developer still has it.");
   if (outcome.name) out.push(`You appear to us as ${outcome.name}${sharedId !== undefined ? "" : " (a one-time id: sharing is off)"}.`);
-  return { status: 0, out, err: [] };
+  const err = recorded ? [] : ["ardia feedback: the report went out, but ardia couldn't note that it did, so sending the same report again today would send it twice."];
+  return { status: 0, out, err };
 }
 
