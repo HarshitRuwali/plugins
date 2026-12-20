@@ -5,11 +5,11 @@ import path from "node:path";
 import { once } from "node:events";
 import { PROGRAM, scratch } from "./m3/daemon-helpers.ts";
 
-function client(root: string, data: string) {
+function client(root: string, data: string, extra: Record<string, string> = {}) {
   return (...argv: string[]) => {
     const result = spawnSync(PROGRAM, argv, {
       cwd: root,
-      env: { PATH: process.env.PATH, HOME: root, ARDIA_DATA_DIR: data, ARDIA_CLI_HOME: path.join(root, "cli"), ARDIA_TELEMETRY: "off" },
+      env: { PATH: process.env.PATH, HOME: root, ARDIA_DATA_DIR: data, ARDIA_CLI_HOME: path.join(root, "cli"), ARDIA_TELEMETRY: "off", ...extra },
       timeout: 10000,
       encoding: "utf8",
     });
@@ -20,7 +20,7 @@ function client(root: string, data: string) {
 
 test.skipIf(process.platform !== "darwin")("a running browser without a socket points to both switches and reports unsafe permissions", async () => {
   const t = scratch();
-  const run = client(t.root, t.data);
+  const run = client(t.root, t.data, { ARDIA_TEST_STARTUP_GRACE_S: "0" });
   const binary = path.join(t.root, "Ardia.app", "Contents", "MacOS", "Ardia");
   mkdirSync(path.dirname(binary), { recursive: true });
   copyFileSync("/bin/sleep", binary);
@@ -132,17 +132,17 @@ test("a closed output pipe ends listings, help, version and browse without an ex
 test("browser detection distinguishes the main executable from helpers and stale processes", async () => {
   const { browserProcess } = await import("../src/browser-process.ts");
   const pid = process.pid + 1;
-  expect(browserProcess(`${pid} S /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(true);
-  expect(browserProcess(`${pid} S /Applications/Ardia Helper.app/Contents/MacOS/Ardia Helper`, "darwin")).toBe(false);
-  expect(browserProcess(`${pid} Z /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(false);
+  expect(browserProcess(`${pid} S 00:05 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(true);
+  expect(browserProcess(`${pid} S 00:05 /Applications/Ardia Helper.app/Contents/MacOS/Ardia Helper`, "darwin")).toBe(false);
+  expect(browserProcess(`${pid} Z 00:05 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(false);
   expect(browserProcess(`"Ardia.exe","${pid}","Console"`, "win32")).toBe(true);
   expect(browserProcess(`"Ardia.exe","${process.pid}","Console"`, "win32")).toBe(false);
   expect(browserProcess(`"Ardia Helper.exe","${pid}","Console"`, "win32")).toBe(false);
-  expect(browserProcess(`${pid} S chrome`, "linux", () => "/usr/lib/chromium/chrome")).toBe(false);
-  expect(browserProcess(`${pid} S chrome`, "linux", () => "/usr/lib/ardia/chrome (deleted)")).toBe(true);
-  expect(browserProcess(`${pid} S chrome`, "linux", () => "/usr/lib/chromium/chrome (deleted)")).toBe(false);
-  expect(browserProcess(`${pid} S chrome`, "linux", () => "/usr/lib/ardia/chrome helper")).toBe(false);
-  expect(browserProcess(`${pid} S chrome\n${pid + 1} R chrome`, "linux", (id) => {
+  expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/chromium/chrome")).toBe(false);
+  expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/ardia/chrome (deleted)")).toBe(true);
+  expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/chromium/chrome (deleted)")).toBe(false);
+  expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/ardia/chrome helper")).toBe(false);
+  expect(browserProcess(`${pid} S 00:05 chrome\n${pid + 1} R 00:05 chrome`, "linux", (id) => {
     if (Number(id) === pid) throw new Error("gone");
     return "/usr/lib/ardia/chrome";
   })).toBe(true);

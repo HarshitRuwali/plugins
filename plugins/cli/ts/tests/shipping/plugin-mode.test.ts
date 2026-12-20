@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import { BUILT_LIBC } from "../libc-loaded.ts";
 import { missingControl } from "../../src/control.ts";
+import { SEEN_VARIANTS } from "../seen-variants.ts";
 import { flock, nonBlocking } from "../../src/libc.ts";
 import { systemPipe } from "../system-libc.ts";
 
@@ -543,7 +544,7 @@ describe.skipIf(!BUILT)("ardia browse for a plugin", () => {
       expect(daemon.requests).toEqual([]);
       expect(started.length).toBeGreaterThan(0);
       expect([done.status, done.stdout.toString()]).toEqual([2, ""]);
-      expect([true, false].map((running) => `✗ ${missingControl("ArdiaControl.json", running)} (unreachable)\n`)).toContain(done.stderr.toString());
+      expect(SEEN_VARIANTS.map((seen) => `✗ ${missingControl("ArdiaControl.json", seen)} (unreachable)\n`)).toContain(done.stderr.toString());
     }, 120_000);
 
     test("Ctrl-C while stdin is read answers one JSON line", async () => {

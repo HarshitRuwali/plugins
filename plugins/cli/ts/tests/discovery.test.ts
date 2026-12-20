@@ -9,6 +9,7 @@ import "./libc-loaded.ts";
 import { announcePath } from "../src/browse/daemon/announce.ts";
 import { controlFilePath, fromControlFile, pidState, sandboxHint, SocketUntrusted, unreachableMessage } from "../src/browse/endpoint.ts";
 import { checkSocket, missingControl, missingSocketDetail, NOT_REACHABLE } from "../src/control.ts";
+import { SEEN_VARIANTS } from "./seen-variants.ts";
 import { cliHome, defaultCliHome } from "../src/usage.ts";
 import { agentPaths } from "../src/hooks/agent.ts";
 
@@ -171,7 +172,7 @@ test("a missing control socket names the folder, and why Ardia would refuse to o
     const linked = path.join(box, "linked");
     symlinkSync(closed, linked);
     assert.equal(missingSocketDetail(path.join(linked, "ArdiaControl.sock")), `${linked} isn't a real folder, so Ardia won't open ArdiaControl.sock there`);
-    assert.throws(() => checkSocket(path.join(closed, "ArdiaControl.sock")), (error: Error & { failure?: { message: string } }) => [true, false].some((running) => error.failure?.message === `${missingControl("ArdiaControl.sock", running)} (no ArdiaControl.sock in ${closed})`));
+    assert.throws(() => checkSocket(path.join(closed, "ArdiaControl.sock")), (error: Error & { failure?: { message: string } }) => SEEN_VARIANTS.some((seen) => error.failure?.message === `${missingControl("ArdiaControl.sock", seen)} (no ArdiaControl.sock in ${closed})`));
   } finally {
     rmSync(box, { recursive: true, force: true });
   }
