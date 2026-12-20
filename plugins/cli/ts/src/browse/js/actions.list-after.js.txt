@@ -35,14 +35,17 @@
     const reordered = spot.items.length === texts.length && [...spot.items].sort().join("\n") === [...texts].sort().join("\n");
     const moved = reordered ? span(spot.items, texts, (a, b) => a === b) : null;
     if (moved) {
+      const rawNow = items.map((n) => n.textContent || "");
+      const rawFrom = spot.raw.slice(moved.start, moved.start + moved.from.length);
+      const rawTo = rawNow.slice(moved.start, moved.start + moved.to.length);
       found.list = {
         at: moved.start + 1, was: spot.items.length, now: texts.length, fromCount: moved.from.length, toCount: moved.to.length,
-        from: moved.from.slice(0, SHOWN).map(clip), to: moved.to.slice(0, SHOWN).map(clip),
+        from: rawFrom.slice(0, SHOWN).map(clip), to: rawTo.slice(0, SHOWN).map(clip),
       };
       const [was, now] = [moved.from, moved.to];
       const last = was.length - 1;
-      if (was.length > 2 && was.slice(1).every((text, at) => text === now[at]) && was[0] === now[last]) found.list.single = { text: clip(was[0]), from: moved.start + 1, to: moved.start + 1 + last };
-      else if (was.length > 2 && now.slice(1).every((text, at) => text === was[at]) && now[0] === was[last]) found.list.single = { text: clip(now[0]), from: moved.start + 1 + last, to: moved.start + 1 };
+      if (was.length > 2 && was.slice(1).every((text, at) => text === now[at]) && was[0] === now[last]) found.list.single = { text: clip(rawFrom[0]), from: moved.start + 1, to: moved.start + 1 + last };
+      else if (was.length > 2 && now.slice(1).every((text, at) => text === was[at]) && now[0] === was[last]) found.list.single = { text: clip(rawTo[0]), from: moved.start + 1 + last, to: moved.start + 1 };
     }
   }
   for (const end of drop.ends) {

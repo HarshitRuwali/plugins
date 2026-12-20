@@ -27,7 +27,7 @@
   if (!sortable) return null;
   const texts = items.map(key);
   const text = key(item);
-  drop.list = { list, tag: item.tagName, items: texts, text: text && texts.filter((each) => each === text).length === 1 ? text : null };
+  drop.list = { list, tag: item.tagName, items: texts, raw: items.map((n) => n.textContent || ""), text: text && texts.filter((each) => each === text).length === 1 ? text : null };
   if (drop.list.text === null) return null;
   return { from: items.indexOf(item) + 1, count: items.length };
 }

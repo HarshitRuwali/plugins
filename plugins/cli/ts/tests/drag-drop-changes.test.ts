@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { changedWords, type DropEnd, type DropList, dropEndLine, dropLines, dropListLine } from "../src/browse/act/drag.ts";
+import { changedWords, type DropEnd, type DropList, type DropSeen, dropEndLine, dropLines, dropListLine } from "../src/browse/act/drag.ts";
 import { addSecret, clearSecrets } from "../src/redact.ts";
 import { diff, type View } from "../src/browse/changes/report.ts";
 import { asData, renderReport } from "../src/browse/changes/text.ts";
@@ -179,6 +179,40 @@ describe("the page's view of a drop", () => {
     const target = (after()?.["ends"] as DropEnd[]).find((end) => end.which === "target");
     expect(target?.text).toEqual({ from: "Zone", to: null });
     expect(target?.after).toEqual({ "data-v": null });
+  });
+
+  test("secrets with repeated spaces stay masked from the page script to the report", () => {
+    const view: View = { target: "T", loader: "L", url: "https://x/", title: "X", entries: [], containers: new Set() };
+    const reported = (seen: Record<string, unknown> | null) => {
+      const report = diff(view, view, []);
+      report.content = dropLines(seen as unknown as DropSeen, { source: "#a", target: "#b" });
+      return [renderReport(report), JSON.stringify(asData(report))];
+    };
+    addSecret("shared  private-value");
+    try {
+      const items = list("shared  private-value", "Two", "Three");
+      before(items.children[0] as FakeNode, items.children[2] as FakeNode);
+      items.insertAt(items.children[0] as FakeNode, 2);
+      const [listText, listJson] = reported(after());
+      expect(listText).toContain("moved from item 1 to item 3");
+      for (const out of [listText, listJson]) expect(out).not.toContain("private");
+      const pair = list("shared  private-value", "Other");
+      before(pair.children[0] as FakeNode, pair.children[1] as FakeNode);
+      pair.insertAt(pair.children[0] as FakeNode, 1);
+      const [swapText, swapJson] = reported(after());
+      expect(swapText).toContain("list items 1–2 of 2");
+      for (const out of [swapText, swapJson]) expect(out).not.toContain("private");
+      const item = FakeNode.of("DIV", "Item");
+      const zone = FakeNode.of("PRE", "shared  placeholder");
+      FakeNode.of("BODY", "", {}, FakeNode.of("DIV", "", {}, item), zone);
+      before(item, zone);
+      zone.own = "shared  private-value";
+      const [endText, endJson] = reported(after());
+      expect(endText).toContain("drop target #b");
+      for (const out of [endText, endJson]) expect(out).not.toContain("private");
+    } finally {
+      clearSecrets();
+    }
   });
 
   test("nothing stored means nothing to compare", () => {
