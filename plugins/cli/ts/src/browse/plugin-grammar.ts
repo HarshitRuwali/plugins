@@ -45,7 +45,7 @@ export const PLUGIN_FLAGS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const GET_KINDS = ["text", "html", "value", "attr", "title", "url", "count", "box"];
-const TAB_ACTIONS = ["new", "close", "active"];
+const TAB_ACTIONS = ["new", "clone", "close", "active"];
 const NEGATIVE_NUMBER = /^-\p{Nd}/u;
 
 function keyOf(name: string): string {

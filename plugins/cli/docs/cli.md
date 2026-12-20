@@ -703,7 +703,12 @@ no error count the picks. `close` and `tab close` close only tabs this session o
 uses (reserved through the tab registry; the answer says which stayed open); the guard refuses `Browser.close` on every
 socket. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
 session is closing), with the `tab-…` id `ardia windows` prints when the app reports the tab's target, and which
-session opened or uses each. `tab <id>` takes `tN`, a label, a target id or that `tab-…` id (an unloaded tab is
+session opened or uses each. `tab clone [--tab t] [--foreground] [--fresh]` forks the user's tab (the focused window's
+active tab, or `--tab`) into a background copy through the control socket's `tabs.clone`: the copy keeps the same
+profile, container and cookies, the page's history, session storage and scroll, and the user's tab and window stay as
+they were. The session switches to the copy and owns it, so `tab close` closes it and never the source; a private tab
+is `tab_gone`, a page the engine can't copy (Windows for now) is `tab_clone_refused` unless `--fresh` opens the same
+address fresh, and an Ardia without `tabs.clone` is `tab_clone_unsupported`. `tab <id>` takes `tN`, a label, a target id or that `tab-…` id (an unloaded tab is
 `tab_asleep`). When a tab's page is replaced, the session follows it only where the app's `targetId` says it went,
 keeping whether it borrowed or opened the tab; otherwise it's `tab_gone` and the agent re-picks. `alert` and `beforeunload`
 dialogs are accepted, as in agent-browser, unless `--no-auto-dialog`. `get cdp-url` refuses any URL that carries a
