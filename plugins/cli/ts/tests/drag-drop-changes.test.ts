@@ -135,7 +135,8 @@ describe("the page's view of a drop", () => {
     before(card, done);
     done.append(card);
     const ends = after()?.["ends"] as DropEnd[];
-    expect(ends.find((end) => end.which === "target")?.text).toEqual({ from: "Done Ship it", to: "Done Ship it Write tests" });
+    expect(ends.find((end) => end.which === "target")?.text).toEqual({ from: "Done\nShip it", to: "Done\nShip it\nWrite tests" });
+    expect(dropEndLine(ends.find((end) => end.which === "target") as DropEnd, "#done")).toBe('~ drop target #done: gained "Write tests"');
   });
 
   test("a drop that changes nothing, or only flickers a class during the drag, reports nothing", () => {
@@ -224,6 +225,18 @@ describe("drop lines in the change report", () => {
     const line = dropEndLine({ which: "target", text: { from: "Zone", to: null }, before: { "data-v": "a" }, after: { "data-v": null } }, "#t") as string;
     expect(line).toBe('~ drop target #t: text changed (too long to show); data-v "a" → (too long to show)');
     expect(dropListLine({ at: 1, was: 2, now: 2, fromCount: 2, toCount: 2, from: [null, "B"], to: ["B", null] })).toBe('~ list items 1–2 of 2: (too long to show), "B" → "B", (too long to show)');
+  });
+
+  test("a secret with repeated spaces is masked before whitespace is collapsed", () => {
+    addSecret("shared  private-value");
+    try {
+      const report = diff(VIEW, VIEW, []);
+      report.content = [dropEndLine({ which: "target", text: { from: "shared  placeholder", to: "shared  private-value" }, before: {}, after: {} }, "#t") as string];
+      expect(renderReport(report)).not.toContain("private");
+      expect(JSON.stringify(asData(report))).not.toContain("private");
+    } finally {
+      clearSecrets();
+    }
   });
 
   test("a secret in a class value is masked before the value is split into names", () => {

@@ -5,7 +5,7 @@
   const SHOWN = 6;
   const LONGEST = 4000;
   const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
-  const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
+  const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "");
   const clip = (text) => (text !== null && text.length <= LONGEST ? text : null);
   const marks = (n) => {
     const kept = {};
