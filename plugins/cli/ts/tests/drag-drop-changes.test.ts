@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type DropEnd, type DropList, dropEndLine, dropLines, dropListLine } from "../src/browse/act/drag.ts";
+import { changedWords, type DropEnd, type DropList, dropEndLine, dropLines, dropListLine } from "../src/browse/act/drag.ts";
+import { addSecret, clearSecrets } from "../src/redact.ts";
 import { diff, type View } from "../src/browse/changes/report.ts";
 import { asData, renderReport } from "../src/browse/changes/text.ts";
 import { ACTIONS_LIST_AFTER, ACTIONS_LIST_BEFORE } from "../src/browse/js/index.ts";
@@ -134,7 +135,7 @@ describe("the page's view of a drop", () => {
     before(card, done);
     done.append(card);
     const ends = after()?.["ends"] as DropEnd[];
-    expect(ends.find((end) => end.which === "target")?.text).toEqual({ from: "", to: "Write tests" });
+    expect(ends.find((end) => end.which === "target")?.text).toEqual({ from: "Done Ship it", to: "Done Ship it Write tests" });
   });
 
   test("a drop that changes nothing, or only flickers a class during the drag, reports nothing", () => {
@@ -160,6 +161,8 @@ describe("the page's view of a drop", () => {
     const zone = FakeNode.of("SECTION", "Zone");
     FakeNode.of("BODY", "", {}, FakeNode.of("DIV", "", {}, item), zone);
     before(item, zone);
+    zone.own = "Dropped!";
+    zone.connected = false;
     zone.remove();
     item.own = "Placed";
     expect((after()?.["ends"] as DropEnd[]).map((end) => end.which)).toEqual(["source"]);
@@ -188,6 +191,25 @@ describe("drop lines in the change report", () => {
     expect(dropEndLine(end({ before: { class: "zone hover", "data-state": "empty", "aria-busy": "true" }, after: { class: "zone filled", "data-state": "full", "aria-dropeffect": "none" } }), "#zone"))
       .toBe('~ drop target #zone: class +filled -hover; -aria-busy; +aria-dropeffect="none"; data-state "empty" → "full"');
     expect(dropEndLine(end({ before: { class: "a" }, after: { class: "a" } }), "#zone")).toBeNull();
+  });
+
+  test("only the words that changed are shown, after redaction", () => {
+    expect(changedWords("Done Ship it", "Done Ship it Write tests")).toEqual({ from: "", to: "Write tests" });
+    expect(changedWords("To do Write tests Fix bug", "To do Fix bug")).toEqual({ from: "Write tests", to: "" });
+    expect(changedWords("same", "same")).toBeNull();
+    addSecret("shared private-value");
+    try {
+      const line = dropEndLine({ which: "target", text: { from: "shared placeholder", to: "shared private-value" }, before: {}, after: { "data-key": "shared private-value" } }, "#t") as string;
+      expect(line).not.toContain("private");
+      expect(line).toContain("***");
+    } finally {
+      clearSecrets();
+    }
+  });
+
+  test("long class names are clipped like other values", () => {
+    const line = dropEndLine({ which: "target", text: null, before: { class: "a" }, after: { class: `a ${"x".repeat(90)}` } }, "#t") as string;
+    expect(line).toBe(`~ drop target #t: class +${"x".repeat(39)}…`);
   });
 
   test("many changed attributes stop at a count", () => {

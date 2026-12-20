@@ -3,7 +3,7 @@
   globalThis.ardiaDragList = null;
   if (!drop) return null;
   const SHOWN = 6;
-  const LONGEST = 200;
+  const LONGEST = 4000;
   const key = (n) => (n.textContent || "").replace(/\s+/g, " ").trim();
   const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
   const clip = (text) => (text.length > LONGEST ? text.slice(0, LONGEST) : text);
@@ -47,13 +47,12 @@
   }
   for (const end of drop.ends) {
     if (!end.node.isConnected || (found.list && spot.list.contains(end.node))) continue;
-    const words = (text) => (text ? text.split(" ") : []);
-    const changed = span(words(end.text), words(shown(end.node)), (a, b) => a === b);
+    const text = shown(end.node);
     const now = marks(end.node);
-    if (!changed && JSON.stringify(now) === JSON.stringify(end.marks)) continue;
+    if (text === end.text && JSON.stringify(now) === JSON.stringify(end.marks)) continue;
     found.ends.push({
       which: end.which,
-      text: changed ? { from: clip(changed.from.join(" ")), to: clip(changed.to.join(" ")) } : null,
+      text: text === end.text ? null : { from: clip(end.text), to: clip(text) },
       before: end.marks,
       after: now,
     });

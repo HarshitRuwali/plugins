@@ -6,7 +6,8 @@ import { inputOf } from "../input/input.ts";
 import { roundCoordinate } from "../input/human.ts";
 import { ACTIONS_INPUT_WATCH, ACTIONS_LIST_AFTER, ACTIONS_LIST_BEFORE } from "../js/index.ts";
 import { flag } from "../metrics.ts";
-import { quoted } from "../snapshot/render.ts";
+import { quoted, squashed } from "../snapshot/render.ts";
+import { redact } from "../../redact.ts";
 import type { Element, Page } from "../state/page.ts";
 import { isRecord } from "../../util/plain-values.ts";
 import { asRecord, type Counts, expectInput, inputCounts } from "./common.ts";
@@ -309,16 +310,28 @@ function classes(value: string | undefined): string[] {
   return (value ?? "").split(/\s+/u).filter((name) => name !== "");
 }
 
+export function changedWords(before: string, after: string): { from: string; to: string } | null {
+  const was = before === "" ? [] : before.split(" ");
+  const now = after === "" ? [] : after.split(" ");
+  let start = 0;
+  while (start < was.length && start < now.length && was[start] === now[start]) start += 1;
+  if (start === was.length && start === now.length) return null;
+  let end = 0;
+  while (end < was.length - start && end < now.length - start && was[was.length - 1 - end] === now[now.length - 1 - end]) end += 1;
+  return { from: was.slice(start, was.length - end).join(" "), to: now.slice(start, now.length - end).join(" ") };
+}
+
 export function dropEndLine(end: DropEnd, label: string): string | null {
   const parts: string[] = [];
   const shown = (text: string) => quoted(runLabel(text));
-  if (end.text !== null) {
-    const { from, to } = end.text;
+  const changed = end.text === null ? null : changedWords(squashed(redact(end.text.from)), squashed(redact(end.text.to)));
+  if (changed !== null) {
+    const { from, to } = changed;
     parts.push(from === "" ? `gained ${shown(to)}` : to === "" ? `lost ${shown(from)}` : `${shown(from)} → ${shown(to)}`);
   }
   const was = classes(end.before["class"]);
   const now = classes(end.after["class"]);
-  const toggled = [...now.filter((name) => !was.includes(name)).map((name) => `+${name}`), ...was.filter((name) => !now.includes(name)).map((name) => `-${name}`)];
+  const toggled = [...now.filter((name) => !was.includes(name)).map((name) => `+${runLabel(name)}`), ...was.filter((name) => !now.includes(name)).map((name) => `-${runLabel(name)}`)];
   if (toggled.length > 0) parts.push(`class ${toggled.join(" ")}`);
   const names = [...new Set([...Object.keys(end.before), ...Object.keys(end.after)])].filter((name) => name !== "class").sort();
   for (const name of names) {

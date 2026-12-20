@@ -4,12 +4,12 @@
     const kept = {};
     for (const attr of Array.from(n.attributes)) {
       const name = attr.name;
-      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = attr.value.slice(0, 200);
+      if (name === "class" || name === "hidden" || name.startsWith("aria-") || name.startsWith("data-")) kept[name] = attr.value.slice(0, 4000);
     }
     return kept;
   };
   const shown = (n) => (typeof n.innerText === "string" ? n.innerText : n.textContent || "").replace(/\s+/g, " ").trim();
-  const ends = [target, source].filter((n, at, all) => all.indexOf(n) === at).map((node) => ({ node, which: node === target ? "target" : "source", text: shown(node), marks: marks(node) }));
+  const ends = [target, source].filter((n, at, all) => all.indexOf(n) === at).map((node) => ({ node, which: node === target ? "target" : "source", text: shown(node).slice(0, 4000), marks: marks(node) }));
   const drop = { ends, list: null };
   globalThis.ardiaDragList = drop;
   let item = source;
