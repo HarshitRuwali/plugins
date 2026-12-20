@@ -117,7 +117,7 @@ export async function typeInto(page: Page, element: Element, text: string, human
   await expectInput(page, element.frame, () => input.gesture("type", () => keyboard.typeText(text, humanize)), { keydown: count, keyup: count }, "The typing", element);
 }
 
-export async function clearField(page: Page, element: Element, humanize: boolean, replacing = false): Promise<void> {
+export async function clearField(page: Page, element: Element, humanize: boolean): Promise<void> {
   if (!(await info(page, element))["value"]) return;
   const input = inputOf(page);
   const guarded = (combo: string) => async () => {
@@ -125,7 +125,6 @@ export async function clearField(page: Page, element: Element, humanize: boolean
     await input.pressCombo(combo, humanize, false, false, false);
   };
   await expectInput(page, element.frame, () => input.gesture("clear", guarded("Meta+a")), { keydown: 2 }, "Select all", element);
-  if (replacing && (await selectedWhole(page, element))["whole"] === true) return;
   await expectInput(page, element.frame, () => input.gesture("clear", guarded("Backspace")), { keydown: 1 }, "Backspace", element);
   const held = await editableText(page, element);
   if (held["text"]) throw new BrowseError(`Couldn't clear ${element.label}; it still holds text`);
@@ -262,7 +261,7 @@ async function fillStandard(
   secret = await latchSecret(page, element, secret);
   if (secret) markSecret(page.state, page, given.frame, loader, given.backendId);
   try {
-    await clearField(page, element, humanize, text !== "");
+    await clearField(page, element, humanize);
     if (text && insertsAtOnce(facts, humanize, guard)) await insertThenFinalKey(page, element, text);
     else if (text) await typeInto(page, element, text, humanize, guard);
     const rb = text ? await readBackAfterFill(page, element, text, facts, secret) : null;
@@ -379,21 +378,6 @@ function primedTextInserted(page: Page, frame: string | null, text: string, read
       }
     },
   };
-}
-
-const BATCH_AFTER_SELECT = `(el) => {
-  let holdsFocus = false;
-  try { holdsFocus = Boolean((${HOLDS_FOCUS})(el)); } catch {}
-  let whole = false;
-  try { whole = el.value.length > 0 && el.selectionStart === 0 && el.selectionEnd === el.value.length; } catch {}
-  return { holdsFocus, whole, counts: (${ACTIONS_INPUT_WATCH})() };
-}`;
-
-async function selectedWhole(page: Page, element: Element): Promise<Record<string, unknown>> {
-  const selected = asRecord(await page.call(BATCH_AFTER_SELECT, [element], { frame: element.frame }));
-  if (selected["holdsFocus"] !== true) await throwMovedFocus(page, element, "");
-  if (selected["whole"] === true) flag("fill_typed_over_selection", true);
-  return selected;
 }
 
 export const FIELD_GONE = `(el) => {
@@ -537,7 +521,7 @@ async function fillPlainFast(
     secret = await latchSecret(page, element, secret);
     if (secret) markSecret(page.state, page, given.frame, loader, given.backendId);
     try {
-      await clearField(page, element, false, text !== "");
+      await clearField(page, element, false);
       if (text && insertsAtOnce(facts, false, null)) await insertThenFinalKey(page, element, text);
       else if (text) await typeInto(page, element, text, false, null);
       const rb = text ? await readBackAfterFill(page, element, text, facts, secret) : null;
@@ -571,31 +555,25 @@ async function fillPlainFast(
       given,
       primed,
     );
-    const selected = text ? await selectedWhole(page, given) : null;
-    if (selected?.["whole"] === true) {
-      primed = asRecord(selected["counts"]) as Counts;
-      textReady = false;
-    } else {
-      await expectInput(
-        page,
-        given.frame,
-        () =>
-          input.gesture("clear", async () => {
-            await refuseMovedFocus(page, given, "");
-            await input.pressCombo("Backspace", false, false, false, false);
-          }),
-        { keydown: 1 },
-        "Backspace",
-        given,
-      );
-      const afterClear = asRecord(await page.call(BATCH_AFTER_CLEAR, [given, firstChunk], { frame: given.frame }));
-      const held = asRecord(afterClear["held"]);
-      if (held["text"]) throw new BrowseError(`Couldn't clear ${given.label}; it still holds text`);
-      if (held["chrome"]) flag("fill_cleared_beside_chrome", true);
-      if (text && afterClear["holdsFocus"] !== true) await throwMovedFocus(page, given, "");
-      primed = asRecord(afterClear["counts"]) as Counts;
-      textReady = afterClear["textReady"] === true;
-    }
+    await expectInput(
+      page,
+      given.frame,
+      () =>
+        input.gesture("clear", async () => {
+          await refuseMovedFocus(page, given, "");
+          await input.pressCombo("Backspace", false, false, false, false);
+        }),
+      { keydown: 1 },
+      "Backspace",
+      given,
+    );
+    const afterClear = asRecord(await page.call(BATCH_AFTER_CLEAR, [given, firstChunk], { frame: given.frame }));
+    const held = asRecord(afterClear["held"]);
+    if (held["text"]) throw new BrowseError(`Couldn't clear ${given.label}; it still holds text`);
+    if (held["chrome"]) flag("fill_cleared_beside_chrome", true);
+    if (text && afterClear["holdsFocus"] !== true) await throwMovedFocus(page, given, "");
+    primed = asRecord(afterClear["counts"]) as Counts;
+    textReady = afterClear["textReady"] === true;
   }
   if (!text) return [retargeted, null, null, secret];
   if (split === null) {

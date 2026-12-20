@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clearField, FIELD_GONE, fillBatchField } from "../src/browse/act/fields.ts";
+import { FIELD_GONE, fillBatchField } from "../src/browse/act/fields.ts";
 import { BrowseError, ConnectionLost } from "../src/browse/daemon-errors.ts";
 import { Input } from "../src/browse/input/input.ts";
 import { begin } from "../src/browse/metrics.ts";
@@ -13,9 +13,7 @@ type World = {
   connected: boolean;
   bodyText: string;
   selected: boolean;
-  selectionReadable: boolean;
   probeFails: BrowseError | null;
-  dropFocusOnSelect: boolean;
   held: string[];
   dispatched: string[];
 };
@@ -82,9 +80,7 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
     connected: true,
     bodyText: "Other content",
     selected: false,
-    selectionReadable: true,
     probeFails: null,
-    dropFocusOnSelect: false,
     held: [],
     dispatched: [],
     ...start,
@@ -120,10 +116,7 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
         world.dispatched.push(`key:${type}:${key}`);
         if (type === "keyDown" || type === "rawKeyDown") counts.keydown += 1;
         if (type === "keyUp") counts.keyup += 1;
-        if (key === "a" && type === "keyUp") {
-          world.selected = world.value !== "";
-          if (world.dropFocusOnSelect) world.focused = false;
-        }
+        if (key === "a" && type === "keyUp") world.selected = world.value !== "";
         else if (key === "Backspace" && type !== "keyUp") hold(world.selected ? "" : world.value.slice(0, -1));
         else if (key.length === 1 && key !== "a" && type === "keyDown") hold(world.selected ? key : world.value + key);
       }
@@ -133,9 +126,6 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
       if (expr === FIELD_GONE) {
         if (world.probeFails !== null) throw world.probeFails;
         return fieldGoneIn(world);
-      }
-      if (expr.includes("whole = el.value.length")) {
-        return { holdsFocus: world.focused, whole: world.selectionReadable && world.selected && world.value !== "", counts: { ...counts } };
       }
       if (expr.includes("overlay: true")) {
         return { connected: true, overlay: false, holdsFocus: world.focused, secret: false, hasValue: world.value !== "", counts: { ...counts }, textReady: false };
@@ -151,7 +141,6 @@ function fakePage(start: Partial<World>, react: Reaction = () => {}): { page: Pa
       if (expr.includes("ardiaBrowseInputWatch")) return { ...counts };
       if (expr.includes("holdsFocus = deepest")) return world.focused;
       if (expr === "(el) => el.isConnected") return world.connected;
-      if (expr === "(el) => ardiaBrowse.info(el)") return { ...FACTS, value: world.value };
       return null;
     },
   } as unknown as Page;
@@ -173,38 +162,9 @@ async function filled(page: Page, text: string): Promise<{ error: BrowseError | 
 }
 
 describe("fill when the field or the page goes away", () => {
-  test("a field holding a value is typed over its selection, so a page that crashes on an empty value never sees one", async () => {
+  test("a field that leaves the page with the page's content is page_emptied, whose remedy reloads", async () => {
     const { page, world } = fakePage({ value: "19 Dec 2026" }, crashesWhenEmpty);
     const { error, flags } = await filled(page, "15 Mar 1990");
-    expect(error).toBeNull();
-    expect(world.value).toBe("15 Mar 1990");
-    expect(world.held).not.toContain("");
-    expect(world.connected).toBe(true);
-    expect(world.dispatched.some((entry) => entry.endsWith(":Backspace"))).toBe(false);
-    expect(flags.get("fill_typed_over_selection")).toBe(true);
-  });
-
-  test("when select all leaves the selection unreadable, the old value is cleared with Backspace first", async () => {
-    const { page, world } = fakePage({ value: "old@example.com", selectionReadable: false });
-    const { error, flags } = await filled(page, "new@example.com");
-    expect(error).toBeNull();
-    expect(world.value).toBe("new@example.com");
-    expect(world.held[0]).toBe("");
-    expect(world.dispatched.some((entry) => entry.endsWith(":Backspace"))).toBe(true);
-    expect(flags.get("fill_typed_over_selection")).toBeUndefined();
-  });
-
-  test("filling empty text still clears the field with Backspace", async () => {
-    const { page, world } = fakePage({ value: "old" });
-    const { error } = await filled(page, "");
-    expect(error).toBeNull();
-    expect(world.value).toBe("");
-    expect(world.dispatched.some((entry) => entry.endsWith(":Backspace"))).toBe(true);
-  });
-
-  test("a field that leaves the page with the page's content is page_emptied, whose remedy reloads", async () => {
-    const { page, world } = fakePage({ value: "old@example.com", selectionReadable: false }, crashesWhenEmpty);
-    const { error, flags } = await filled(page, "new@example.com");
     expect(error?.code).toBe("page_emptied");
     expect(error?.data).toEqual({ sent: 0 });
     expect(error?.message).toContain("#date left the page before any text was sent, and the page's content went with it");
@@ -258,26 +218,5 @@ describe("fill when the field or the page goes away", () => {
     expect(probeGone(false, [{ tag: "div", shown: false, children: [{ text: "Hidden banner" }] }])).toEqual({ emptied: true });
     expect(probeGone(false, [{ tag: "script", children: [{ text: "window.app = 1" }] }])).toEqual({ emptied: true });
     expect(probeGone(false, [{ tag: "p", children: [{ text: "Text with no box", box: false }] }])).toEqual({ emptied: true });
-  });
-
-  test("a standard fill (--humanize) also types over the selection instead of emptying the field first", async () => {
-    const { page, world } = fakePage({ value: "19 Dec 2026" }, crashesWhenEmpty);
-    const done = await begin({ argv: ["fill"] }, async (metrics) => {
-      await clearField(page, new Element("F1", "O1", 7, "#date"), true, true);
-      return metrics.values.get("fill_typed_over_selection");
-    });
-    expect(done).toBe(true);
-    expect(world.selected).toBe(true);
-    expect(world.held).toEqual([]);
-    expect(world.dispatched.some((entry) => entry.endsWith(":Backspace"))).toBe(false);
-
-    const moved = fakePage({ value: "19 Dec 2026", dropFocusOnSelect: true });
-    const refused = await begin({ argv: ["fill"] }, () => clearField(moved.page, new Element("F1", "O1", 7, "#date"), true, true).catch((error: unknown) => error));
-    expect((refused as BrowseError).code).toBe("focus_moved");
-
-    const unreadable = fakePage({ value: "old@example.com", selectionReadable: false });
-    await begin({ argv: ["fill"] }, () => clearField(unreadable.page, new Element("F1", "O1", 7, "#mail"), true, true));
-    expect(unreadable.world.value).toBe("");
-    expect(unreadable.world.dispatched.some((entry) => entry.endsWith(":Backspace"))).toBe(true);
   });
 });
