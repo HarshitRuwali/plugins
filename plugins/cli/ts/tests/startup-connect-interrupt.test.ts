@@ -22,6 +22,9 @@ const { catchInterrupts, ControlFailure, withSession } = await import("../src/co
 test("Ctrl-C ends a connect that is still waiting for Ardia to accept", async () => {
   const t = scratch();
   const release = catchInterrupts();
+  const saved = { home: process.env.HOME, host: process.env.ARDIA_HOST };
+  process.env.HOME = t.root;
+  delete process.env.ARDIA_HOST;
   const server = listen();
   await new Promise<void>((ready) => server.listen(path.join(t.data, "ArdiaControl.sock"), ready));
   try {
@@ -32,6 +35,8 @@ test("Ctrl-C ends a connect that is still waiting for Ardia to accept", async ()
     expect(destroyed).toBe(true);
     expect(performance.now() - started).toBeLessThan(3000);
   } finally {
+    process.env.HOME = saved.home;
+    if (saved.host !== undefined) process.env.ARDIA_HOST = saved.host;
     server.close();
     release();
     t.done();

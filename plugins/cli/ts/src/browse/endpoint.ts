@@ -346,7 +346,7 @@ export async function fromControl(
   const servedBy = Number(record.pid);
   const others = new Set<string>();
   const absent = new Set<unknown>();
-  let unopened = 0;
+  let unaccepted = 0;
   const used: { socket: string | null; unsafe: UnsafeSocket | null } = { socket: null, unsafe: null };
   let answer: unknown;
   try {
@@ -361,10 +361,8 @@ export async function fromControl(
           if (error instanceof OtherInstance) others.add(candidate);
           else if (error instanceof UnsafeSocket) used.unsafe ??= error;
           else if (!(error instanceof NotConnected)) used.socket = candidate;
-          else {
-            unopened += 1;
-            if (socketProblem(candidate) === "missing") absent.add(error);
-          }
+          else if (socketProblem(candidate) === "missing") absent.add(error);
+          else if (error.message.includes("ECONNREFUSED")) unaccepted += 1;
           throw error;
         }
       },
@@ -382,7 +380,7 @@ export async function fromControl(
     if (error instanceof NotConnected && candidates.every((candidate) => socketProblem(candidate) === "missing")) {
       throw new ControlMissing(`${missingControl(SOCKET_FILE, seen())} (${redact(error.message)})`);
     }
-    if ((error instanceof NotConnected && unopened === candidates.length) || error.message === DEVTOOLS_NOT_UP) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
+    if ((error instanceof NotConnected && absent.size + unaccepted === candidates.length) || error.message === DEVTOOLS_NOT_UP) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
     if (error.code === "refused") throw new EndpointError(`Ardia didn't let this program control it (${redact(error.message)})`);
     throw new EndpointError(`${NOT_REACHABLE} (${redact(error.message)})`);
   }

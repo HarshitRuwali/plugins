@@ -223,10 +223,12 @@ function* looking(target: DataTarget | undefined, youngerThan: number, platform:
   const windows = platform === "win32";
   const listing = yield windows ? WINDOWS_LISTING : { command: "/bin/ps", args: ["-U", String(uid()), "-o", "pid=,stat=,etime=,comm="], timeout: 500 };
   if (listing === null) return { running: false };
+  let sampled = performance.now();
   let found = ardiaProcesses(listing, platform);
   if (found.length === 0) return { running: false };
   if (windows) {
     const detailed = yield WINDOWS_DETAILS;
+    sampled = performance.now();
     found = detailed === null ? [] : windowsProcesses(detailed);
     if (found.length === 0) return { running: true, uptime: null };
   }
@@ -240,7 +242,8 @@ function* looking(target: DataTarget | undefined, youngerThan: number, platform:
     }
     alive.push(ardia);
   }
-  return seenFor(alive, target, youngerThan, (ardia) => launches.get(ardia.pid) ?? null);
+  const seen = seenFor(alive, target, youngerThan, (ardia) => launches.get(ardia.pid) ?? null);
+  return seen.running && seen.uptime !== null ? { running: true, uptime: seen.uptime + (performance.now() - sampled) / 1000 } : seen;
 }
 
 export function browserSeen(target?: DataTarget, youngerThan = Number.POSITIVE_INFINITY): BrowserSeen {

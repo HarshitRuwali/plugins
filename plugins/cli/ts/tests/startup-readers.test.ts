@@ -11,7 +11,7 @@ import { requireControl } from "../src/control-file.ts";
 import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
 import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
-import { ControlRefused } from "../src/browse/state/apptabs.ts";
+import { ControlRefused, NotConnected } from "../src/browse/state/apptabs.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
@@ -181,11 +181,47 @@ test("an Ardia that never opens control ends the readers' wait with the settings
   expect(unsafe.slept).toEqual([]);
 });
 
-test("time the process probe takes counts toward Ardia's age and the deadline", async () => {
-  const watch = watching(true);
-  const slow: StartupWatch = { ...watch, seen: async () => (await watch.sleep(2000), { running: true, uptime: 1 }) };
-  expect(await failing(requireControl(t.data, true, slow))).toContain("Enable Settings › Plugins › Command Line");
-  expect(watch.clock()).toBe(WAITED);
+test("an uptime counts the probe's time after it was read, and none before", async () => {
+  const pause = () => new Promise((settle) => setTimeout(settle, 300));
+  const pid = process.pid + 1;
+  const ageOf = async (platform: NodeJS.Platform, answer: (ask: Ask) => Promise<string>) => {
+    const seen = await browserSeenSoon(undefined, STARTUP_GRACE, undefined, platform, answer);
+    return seen.running ? seen.uptime ?? Number.NaN : Number.NaN;
+  };
+  const mac = await ageOf("darwin", async (ask) => {
+    if (ask.args.includes("-U")) return `${pid} S 00:03 /Applications/Ardia.app/Contents/MacOS/Ardia`;
+    await pause();
+    return "/Applications/Ardia.app/Contents/MacOS/Ardia";
+  });
+  expect(mac).toBeGreaterThan(3.25);
+  expect(mac).toBeLessThan(5);
+  const windows = await ageOf("win32", async (ask) => {
+    await pause();
+    return ask.command.includes("tasklist") ? TASKS : '4242 3 "C:\\Ardia\\Ardia.exe"';
+  });
+  expect(windows).toBeGreaterThanOrEqual(3);
+  expect(windows).toBeLessThan(3.2);
+});
+
+test("a gone Ardia's control file is waited out even when a plain file blocks the socket path", async () => {
+  controlFile(t.data, 2 ** 31 - 2);
+  writeFileSync(path.join(t.data, "ArdiaControl.sock"), "");
+  const watch = watching(true, (count) => {
+    if (count === 2) controlFile(t.data);
+  });
+  expect((await requireControl(t.data, true, watch)).pid).toBe(BigInt(process.pid));
+  expect(watch.slept.length).toBe(2);
+});
+
+test("ardia browse reports a denied connect at once", async () => {
+  const file = controlFilePath(t.data, undefined, true);
+  folder(path.dirname(file));
+  writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", pid: process.pid }), { mode: 0o600 });
+  await refusingSocket(path.join(t.data, "ArdiaControl.sock"));
+  const failing = (message: string) => fromControl(file, null, () => Promise.reject(new NotConnected(message)), undefined, t.data).catch((error: unknown) => error);
+  expect(await failing("connect ECONNREFUSED")).toBeInstanceOf(ControlMissing);
+  expect(await failing("connect EACCES")).not.toBeInstanceOf(ControlMissing);
+  expect(messageOf(await failing("connect EACCES"))).toContain("EACCES");
 });
 
 test("a plain file at one socket path doesn't stop the wait for the other path Ardia is about to open", async () => {
@@ -383,7 +419,7 @@ test("the Windows startup probe asks tasklist, then PowerShell, without blocking
     return asked.length === 1 ? TASKS : details;
   };
   const target = { root: "C:\\data", isDefault: false };
-  expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", answer('4242 3 "C:\\Ardia\\Ardia.exe" --data-dir C:\\data'))).toEqual({ running: true, uptime: 3 });
+  expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", answer('4242 3 "C:\\Ardia\\Ardia.exe" --data-dir C:\\data'))).toMatchObject({ running: true, uptime: expect.closeTo(3, 0) });
   expect(asked).toEqual(["tasklist.exe", "powershell.exe"]);
   asked.length = 0;
   expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", answer(null))).toEqual({ running: true, uptime: null });
