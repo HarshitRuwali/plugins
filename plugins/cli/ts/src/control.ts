@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { type BrowserSeen, browserSeen, comparableDir, type DataTarget } from "./browser-process.ts";
-import { scopedSeen, type SeenProbe, type StartupWatch, starting, SYSTEM_WATCH, whileStarting } from "./startup.ts";
+import { type BrowserSeen, browserSeen, type DataTarget, realDir } from "./browser-process.ts";
+import { firstOpening, scopedSeen, type SeenProbe, type SocketState, type StartupWatch, starting, SYSTEM_WATCH } from "./startup.ts";
 import { peerUid } from "./libc.ts";
 import { Connection, type EventLine, Stop } from "./connection.ts";
 import { dumps, field, object, same, type Value } from "./json.ts";
@@ -10,7 +10,7 @@ import { MIN_APP_PROTOCOL, PROTOCOL, SOCKET_FILE } from "./protocol.ts";
 import { toStderr } from "./printable.ts";
 import { cachedCaller } from "./caller.ts";
 import { openRemoteSession, RemoteCallError, type RemoteSessionHandle, resolveRemoteHost } from "./remote.ts";
-import { controlFilePath, firstAccepting, gpuiDataDir, socketOrder, webuiDataDir } from "./socket-folder.ts";
+import { controlFilePath, gpuiDataDir, socketOrder, webuiDataDir } from "./socket-folder.ts";
 import { strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
 
@@ -35,7 +35,7 @@ const EPERM = 1;
 const EACCES = 13;
 
 export type Failure =
-  | { kind: "unreachable"; message: string; sent: boolean; missing?: true }
+  | { kind: "unreachable"; message: string; sent: boolean; missing?: true; refused?: true }
   | { kind: "incompatible"; message: string }
   | { kind: "invalid"; message: string }
   | { kind: "method"; code: string; message: string }
@@ -87,9 +87,9 @@ export function dataRoot(dataDir: string | undefined): string {
   return namedDataRoot(dataDir) ?? installedDataDir();
 }
 
-export function dataTarget(dataDir: string | undefined): DataTarget {
-  const named = namedDataRoot(dataDir);
-  return { root: named ?? installedDataDir(), isDefault: named === undefined };
+export function dataTarget(root: string = installedDataDir()): DataTarget {
+  const installed = LINUX ? [installedDataDir(), gpuiDataDir()] : [installedDataDir()];
+  return { root, isDefault: installed.some((dir) => realDir(dir) === realDir(root)) };
 }
 
 export function socketFiles(dataDir: string | undefined): readonly [string, ...string[]] {
@@ -115,6 +115,12 @@ export function missingControl(name: string, seen: BrowserSeen = browserSeen()):
 
 export function controlMissing(error: unknown): boolean {
   return error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.missing === true;
+}
+
+export function socketState(error: unknown): SocketState {
+  if (!(error instanceof ControlFailure) || error.failure.kind !== "unreachable") return "final";
+  if (error.failure.missing) return "missing";
+  return error.failure.refused ? "refused" : "unusable";
 }
 
 function socketMissing(path: string, candidates: readonly string[], seen: SeenProbe): ControlFailure {
@@ -158,9 +164,7 @@ function seconds(value: number): string {
 }
 
 export function socketTarget(path: string): DataTarget {
-  const root = path.slice(0, path.lastIndexOf("/")) || "/";
-  const installed = LINUX ? [installedDataDir(), gpuiDataDir()] : [installedDataDir()];
-  return { root, isDefault: installed.some((dir) => comparableDir(dir) === comparableDir(root)) };
+  return dataTarget(path.slice(0, path.lastIndexOf("/")) || "/");
 }
 
 export function checkSocket(path: string, candidates: readonly string[] = [path], seen: SeenProbe = scopedSeen(socketTarget(path))): void {
@@ -203,7 +207,7 @@ function connectSocket(path: string, timeout: number, candidates: readonly strin
       clearTimeout(timer);
       const errno = errnoOf(error);
       socket.destroy();
-      if (errno === ECONNREFUSED) reject(unreachable(`nothing accepts on ${path}`));
+      if (errno === ECONNREFUSED) reject(new ControlFailure({ kind: "unreachable", message: `${NOT_REACHABLE} (nothing accepts on ${path})`, sent: false, refused: true }));
       else reject(errno === ENOENT ? socketMissing(path, candidates, seen) : unreachable(socketRefusal(path, errno)));
     });
   });
@@ -235,6 +239,18 @@ export function interruptSubscription(): (wake: (() => void) | undefined) => voi
 function onInterrupt(): void {
   interruptedFlag = true;
   wakeInterruptWaiters();
+}
+
+export async function untilInterrupted<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const subscription = interruptSubscription();
+  subscription(() => controller.abort());
+  if (interrupted()) controller.abort();
+  try {
+    return await work(controller.signal);
+  } finally {
+    subscription(undefined);
+  }
 }
 
 export function wakeOnInterrupt(wake: (() => void) | undefined): void {
@@ -394,21 +410,19 @@ export async function withSession<T>(dataDir: string | undefined, work: (session
     }
   }
   const candidates = socketFiles(dataDir);
-  const { path, socket } = await whileStarting(
-    (seen) => {
-      if (interrupted()) throw new ControlFailure({ kind: "interrupted" });
-      return firstAccepting(
-        candidates,
-        async (path) => {
-          checkSocket(path, candidates, seen);
-          return { path, socket: await connectSocket(path, CONNECT_TIMEOUT, candidates, seen) };
-        },
-        (error) => error instanceof ControlFailure && error.failure.kind === "unreachable",
-      );
-    },
-    controlMissing,
-    watch,
-    dataTarget(dataDir),
+  const { path, socket } = await untilInterrupted((signal) =>
+    firstOpening(
+      candidates,
+      async (path, seen) => {
+        if (interrupted()) throw new ControlFailure({ kind: "interrupted" });
+        checkSocket(path, candidates, seen);
+        return { path, socket: await connectSocket(path, CONNECT_TIMEOUT, candidates, seen) };
+      },
+      socketState,
+      watch,
+      dataTarget(namedDataRoot(dataDir)),
+      signal,
+    ),
   );
   const name = baseName(path);
   const subscription = interruptSubscription();

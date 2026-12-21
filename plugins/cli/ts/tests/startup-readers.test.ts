@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import "./libc-loaded.ts";
+import { answerSoon, type Ask, browserSeenSoon, exactLaunch, servesDataDir } from "../src/browser-process.ts";
+import { ControlMissing, resolve } from "../src/browse/endpoint.ts";
+import { ControlFailure, dataTarget, installedDataDir, socketFiles, withSession } from "../src/control.ts";
+import { requireControl } from "../src/control-file.ts";
+import { firstAccepting } from "../src/socket-folder.ts";
+import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
+import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
+import { FakeArdia } from "./fake-ardia.ts";
+import { scratch } from "./m3/daemon-helpers.ts";
+
+const NOT_LINUX = process.platform !== "linux";
+const SAVED = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ARDIA_CONFIG_HOME", "ARDIA_DATA_DIR", "ARDIA_HOST"] as const;
+const WAITED = (STARTUP_GRACE + 1 - 1) * 1000;
+
+let t: ReturnType<typeof scratch>;
+let before: (string | undefined)[];
+
+beforeEach(() => {
+  t = scratch();
+  before = SAVED.map((name) => process.env[name]);
+  for (const name of SAVED) delete process.env[name];
+  process.env.HOME = t.root;
+});
+
+afterEach(() => {
+  SAVED.forEach((name, at) => {
+    if (before[at] === undefined) delete process.env[name];
+    else process.env[name] = before[at];
+  });
+  t.done();
+});
+
+type Watched = StartupWatch & { slept: number[]; clock: () => number };
+
+function watching(running: boolean, onSleep: (count: number) => void | Promise<void> = () => {}): Watched {
+  let now = 0;
+  const slept: number[] = [];
+  return {
+    slept,
+    clock: () => now,
+    seen: () => (running ? { running: true, uptime: 1 } : { running: false }),
+    now: () => now,
+    sleep: async (ms) => {
+      slept.push(ms);
+      now += ms;
+      await onSleep(slept.length);
+    },
+  };
+}
+
+function folder(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
+function controlFile(dir: string, pid = process.pid): void {
+  const file = path.join(dir, "ArdiaControl.json");
+  writeFileSync(`${file}.new`, JSON.stringify({ port: 9, browser: "/devtools/browser/x", token: "t".repeat(32), pid }), { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+}
+
+async function refusingSocket(file: string): Promise<void> {
+  const server = net.createServer();
+  await new Promise<void>((ready) => server.listen(`${file}.live`, ready));
+  renameSync(`${file}.live`, file);
+  await new Promise((closed) => server.close(closed));
+}
+
+function messageOf(error: unknown): string {
+  if (error instanceof ControlFailure) return error.failure.kind === "unreachable" ? error.failure.message : error.failure.kind;
+  return error instanceof Error ? error.message : String(error);
+}
+
+const failing = (work: Promise<unknown>) => work.then(() => "succeeded", messageOf);
+const session = (dataDir: string | undefined, watch: StartupWatch) => withSession(dataDir, async () => "connected", undefined, watch);
+const stream = (files: readonly [string, ...string[]], watch: StartupWatch, stopped?: AbortSignal) => connectStream(files, null, undefined, undefined, stopped, watch);
+
+test("a refusal is reported over a missing candidate, in either order, and equal failures keep the first", async () => {
+  const report = (order: readonly [string, ...string[]]) =>
+    failing(firstAccepting(order, (file) => Promise.reject(new Error(file)), () => true, (error) => messageOf(error).startsWith("missing")));
+  expect(await report(["missing", "refused"])).toBe("refused");
+  expect(await report(["refused", "missing"])).toBe("refused");
+  expect(await report(["missing 1", "missing 2"])).toBe("missing 1");
+  expect(await report(["refused 1", "refused 2"])).toBe("refused 1");
+});
+
+test("a hook whose first socket is missing names the second one's refusal", async () => {
+  const second = path.join(t.data, "ArdiaControl.sock");
+  const files = [path.join(t.root, "ArdiaControl.sock"), second] as const;
+  const missing = await failing(stream(files, watching(false)));
+  writeFileSync(second, "");
+  expect(await failing(stream(files, watching(false)))).toContain("isn't a socket");
+  expect(missing).not.toContain("isn't a socket");
+});
+
+test.skipIf(NOT_LINUX || process.getuid?.() === 0)("a command whose first socket is missing names the second one's refusal", async () => {
+  const gpui = folder(path.join(t.root, ".local/share/ardia-gpui"));
+  process.env.XDG_CONFIG_HOME = path.join(t.root, "xdg");
+  const second = folder(installedDataDir());
+  expect(await failing(session(undefined, watching(false)))).toContain(`no ArdiaControl.sock in ${gpui}`);
+  chmodSync(second, 0);
+  try {
+    expect(await failing(session(undefined, watching(false)))).toContain(`${second}/ArdiaControl.sock: Permission denied`);
+  } finally {
+    chmodSync(second, 0o700);
+  }
+});
+
+test("a socket left by a crash is retried until the starting Ardia replaces it", async () => {
+  const file = path.join(t.data, "ArdiaControl.sock");
+  for (const connect of [(watch: StartupWatch) => session(t.data, watch), async (watch: StartupWatch) => (await stream([file], watch)).close()]) {
+    await refusingSocket(file);
+    let fake: FakeArdia | undefined;
+    const watch = watching(true, async (count) => {
+      if (count !== 3) return;
+      rmSync(file);
+      fake = await new FakeArdia(file).start();
+    });
+    try {
+      await connect(watch);
+      expect(watch.slept.length).toBe(3);
+    } finally {
+      await fake?.stop();
+      rmSync(file, { force: true });
+    }
+  }
+});
+
+test("a file in the socket's place, which waiting can't fix, fails at once while Ardia starts", async () => {
+  const file = path.join(t.data, "ArdiaControl.sock");
+  writeFileSync(file, "");
+  const watch = watching(true);
+  expect(await failing(session(t.data, watch))).toContain("isn't a socket");
+  expect(await failing(stream([file], watch))).toContain("isn't a socket");
+  expect(watch.slept).toEqual([]);
+});
+
+test("history, bookmarks and scripts wait for a starting Ardia's control file", async () => {
+  const watch = watching(true, (count) => {
+    if (count === 4) controlFile(t.data);
+  });
+  expect((await requireControl(t.data, true, watch)).pid).toBe(BigInt(process.pid));
+  expect(watch.slept.length).toBe(4);
+});
+
+test("a control file whose Ardia is gone is waited out only while another starts", async () => {
+  controlFile(t.data, 2 ** 31 - 2);
+  const watch = watching(true, (count) => {
+    if (count === 2) controlFile(t.data);
+  });
+  expect((await requireControl(t.data, true, watch)).pid).toBe(BigInt(process.pid));
+  expect(watch.slept.length).toBe(2);
+  controlFile(t.data, 2 ** 31 - 2);
+  const idle = watching(false);
+  await expect(resolve({ ws: null, port: null, data_dir: t.data }, null, idle)).rejects.toBeInstanceOf(ControlMissing);
+  expect(idle.slept).toEqual([]);
+});
+
+test("an Ardia that never opens control ends the readers' wait with the settings message", async () => {
+  const reading = watching(true);
+  expect(await failing(requireControl(t.data, true, reading))).toContain("Enable Settings › Plugins › Command Line");
+  expect(reading.clock()).toBe(WAITED);
+  const hooking = watching(true);
+  expect(await failing(stream([path.join(t.data, "ArdiaControl.sock")], hooking))).toContain("Enable Settings › Plugins › Command Line");
+  expect(hooking.clock()).toBe(WAITED);
+  const unsafe = watching(true);
+  controlFile(t.data);
+  chmodSync(path.join(t.data, "ArdiaControl.json"), 0o644);
+  expect(await failing(requireControl(t.data, true, unsafe))).toContain("must be mode 0600");
+  expect(unsafe.slept).toEqual([]);
+});
+
+test("stopping hooks ends their startup wait", async () => {
+  const controller = new AbortController();
+  const watch = watching(true, (count) => {
+    if (count === 2) controller.abort();
+  });
+  const failure = await stream([path.join(t.data, "ArdiaControl.sock")], watch, controller.signal).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(Stopped);
+  expect(failure).toBeInstanceOf(Unreachable);
+  expect(watch.slept.length).toBe(2);
+});
+
+test("the installed folder named explicitly is the default target, however it is spelled", () => {
+  const installed = folder(installedDataDir());
+  symlinkSync(installed, path.join(t.root, "link"));
+  const named = [undefined, installed, `${installed}/`, path.join(t.root, "link"), path.relative(process.cwd(), installed)];
+  if (process.platform === "linux") named.push(path.join(t.root, ".local/share/ardia-gpui"));
+  for (const root of named) expect([root, dataTarget(root).isDefault]).toEqual([root, true]);
+  for (const root of [`${installed}2`, path.join(installed, "Default"), path.dirname(installed), t.data]) expect([root, dataTarget(root).isDefault]).toEqual([root, false]);
+  expect(socketFiles(installed)).toEqual([path.join(installed, "ArdiaControl.sock")]);
+});
+
+test("a launch and a command that name one folder through a symlink match", () => {
+  const real = folder(path.join(t.root, "real dir"));
+  const link = path.join(t.root, "link");
+  symlinkSync(real, link);
+  const launch = (dir: string) => exactLaunch(`/usr/lib/ardia/chrome\0--data-dir\0${dir}\0`, "");
+  expect(servesDataDir(launch(real), { root: link, isDefault: false })).toBe(true);
+  expect(servesDataDir(launch(link), { root: real, isDefault: false })).toBe(true);
+  expect(servesDataDir(launch(link), { root: t.data, isDefault: false })).toBe(false);
+});
+
+const TASKS = '"Ardia.exe","4242","Console","1","200,000 K"';
+
+test("the Windows startup probe asks tasklist, then PowerShell, without blocking", async () => {
+  const asked: string[] = [];
+  const answer = (details: string | null) => async (ask: Ask) => {
+    asked.push(path.win32.basename(ask.command));
+    return asked.length === 1 ? TASKS : details;
+  };
+  const target = { root: "C:\\data", isDefault: false };
+  expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", answer('4242 3 "C:\\Ardia\\Ardia.exe" --data-dir C:\\data'))).toEqual({ running: true, uptime: 3 });
+  expect(asked).toEqual(["tasklist.exe", "powershell.exe"]);
+  asked.length = 0;
+  expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", answer(null))).toEqual({ running: true, uptime: null });
+  expect(await browserSeenSoon(target, STARTUP_GRACE, undefined, "win32", async () => "")).toEqual({ running: false });
+});
+
+test("cancelling during the Windows probe asks nothing more", async () => {
+  const controller = new AbortController();
+  let asked = 0;
+  const seen = await browserSeenSoon(undefined, STARTUP_GRACE, controller.signal, "win32", async () => {
+    asked += 1;
+    controller.abort();
+    return TASKS;
+  });
+  expect([seen, asked]).toEqual([{ running: false }, 1]);
+});
+
+test("a slow process probe and a sleep both end as soon as they are cancelled", async () => {
+  const slow = { command: "/bin/sleep", args: ["5"], timeout: 5000 };
+  for (const work of [(signal: AbortSignal) => answerSoon(slow, signal), (signal: AbortSignal) => SYSTEM_WATCH.sleep(5000, signal)]) {
+    const controller = new AbortController();
+    const started = performance.now();
+    setTimeout(() => controller.abort(), 50);
+    expect(await work(controller.signal)).toBeFalsy();
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(await work(controller.signal)).toBeFalsy();
+    expect(performance.now() - started).toBeLessThan(2000);
+  }
+  expect(await answerSoon({ command: "/bin/echo", args: ["up"], timeout: 5000 })).toBe("up\n");
+  expect(await answerSoon({ command: "/bin/sleep", args: ["5"], timeout: 50 })).toBeNull();
+});

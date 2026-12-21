@@ -44,9 +44,9 @@ function outOfTime(deadline: number, what: string): void {
   if (monotonic() > deadline) throw new OutOfTime(`${what} ran out of time`);
 }
 
-function checkedRoot(root: string, named: boolean): string {
+export async function chromiumRoot(root: string, named: boolean): Promise<string> {
   try {
-    return dirname(requireControl(root, named).file);
+    return dirname((await requireControl(root, named)).file);
   } catch (error) {
     if (error instanceof EndpointError) throw new NotRunning(error.message);
     throw error;
@@ -243,9 +243,8 @@ function orderedWindows(session: JsonObject): JsonObject[] {
   return windows.map((window) => ({ window, rank: rank(window) })).sort((a, b) => a.rank - b.rank).map(({ window }) => window);
 }
 
-export function pinned(root: string, named = false): Row[] {
+export function pinned(root: string, chromium: string): Row[] {
   const deadline = monotonic() + HISTORY_BUDGET_S;
-  const chromium = checkedRoot(root, named);
   const session = readSession(root, chromium, deadline);
   const names = profileNames(session);
   const savedOrder = strings(session.get("profileOrder"));
@@ -581,9 +580,8 @@ function hostOf(url: string): string {
 
 export type HistoryOptions = { days: number; limit: number | undefined; profile: string | undefined; domains: boolean };
 
-export function history(root: string, options: HistoryOptions, named = false): Row[] {
+export function history(root: string, options: HistoryOptions, chromium: string): Row[] {
   const deadline = monotonic() + HISTORY_BUDGET_S;
-  const chromium = checkedRoot(root, named);
   const session = readSession(root, chromium, deadline);
   const profiles = pickProfiles(profileDirs(chromium, session), options.profile);
   const cutoff = BigInt(Math.trunc((now() - options.days * 86400 + WEBKIT_EPOCH_OFFSET) * 1_000_000));

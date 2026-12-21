@@ -1,10 +1,10 @@
 import fs from "node:fs";
-import { interrupted } from "../control.ts";
+import { ControlFailure, interrupted } from "../control.ts";
 import { dumps, type JsonObject, type Value } from "../json.ts";
 import { errnoOf } from "../paths.ts";
 import type { ScriptsArgs } from "./args.ts";
 import { build, type Build } from "./build.ts";
-import { dataRoot, EndpointError, explicitDataRoot, requireControl } from "../control-file.ts";
+import { controlOpen, dataRoot, EndpointError, explicitDataRoot, requireControl } from "../control-file.ts";
 import { describe, profileLines } from "./describe.ts";
 import { BrokenPipe, Interrupted, type Say } from "./output.ts";
 import { recordId } from "./records.ts";
@@ -22,7 +22,7 @@ export const UNKNOWN_EXIT = 3;
 const EEXIST = 17;
 const NEW_MATCH = "https://example.com/*";
 
-export type Ending = { status: number; exitFlushFails?: boolean };
+export type Ending = { status: number; exitFlushFails?: boolean; errorCode?: string };
 
 function newTemplate(name: string, patterns: string[]): string {
   const matches = patterns.map((pattern) => `// @match       ${pattern}\n`).join("");
@@ -74,18 +74,6 @@ export function runNew(args: ScriptsArgs, out: Say): number {
   return 0;
 }
 
-function alive(root: string, named: boolean): () => boolean {
-  return () => {
-    try {
-      requireControl(root, named);
-      return true;
-    } catch (error) {
-      if (error instanceof EndpointError) return false;
-      throw error;
-    }
-  };
-}
-
 function failure(error: unknown): string | undefined {
   if (error instanceof StoreError || error instanceof OsError) return error.message;
   return undefined;
@@ -110,11 +98,12 @@ export async function runChange(args: ScriptsArgs, out: Say): Promise<Ending> {
     }
   }
   try {
-    requireControl(root, named);
+    await requireControl(root, named);
   } catch (error) {
+    if (error instanceof ControlFailure && error.failure.kind === "interrupted") throw new Interrupted();
     if (!(error instanceof EndpointError)) throw error;
     out.complain(`ardia: ${error.message}`);
-    return { status: 2 };
+    return { status: 2, errorCode: "unreachable" };
   }
   const store = new Store(root);
   let generation: bigint;
@@ -147,7 +136,7 @@ export async function runChange(args: ScriptsArgs, out: Say): Promise<Ending> {
     }
     out.say(summary);
     out.say(`generation ${generation}`);
-    [outcome, status] = await waitStatus(store, generation, alive(root, named), interrupted);
+    [outcome, status] = await waitStatus(store, generation, () => controlOpen(root, named), interrupted);
   } catch (error) {
     if (error instanceof BrokenPipe) {
       out.complain("ardia scripts: [Errno 32] Broken pipe");
@@ -184,15 +173,7 @@ function printProfiles(out: Say, status: JsonObject | null, removed: boolean): n
 
 export async function runList(args: ScriptsArgs, out: Say): Promise<number> {
   const root = dataRoot(args.dataDir);
-  let trusted = explicitDataRoot(args.dataDir) !== null;
-  if (!trusted) {
-    try {
-      requireControl(root);
-      trusted = true;
-    } catch (error) {
-      if (!(error instanceof EndpointError)) throw error;
-    }
-  }
+  const trusted = explicitDataRoot(args.dataDir) !== null || controlOpen(root);
   let note: string | null = null;
   if (trusted) {
     try {

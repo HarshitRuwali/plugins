@@ -2469,10 +2469,15 @@ It connects to `ws://127.0.0.1:P<browser>?token=<token>`; every CDP call goes ov
 If the socket or control file is missing, the CLI checks for a running Ardia process and how long it has run (`ps`
 `etime` on macOS and Linux, `Win32_Process` creation time on Windows). An Ardia started less than 15 s ago on the
 same data directory is still starting. A young Ardia counts only when its `--data-dir` or `ARDIA_DATA_DIR` names that
-directory, or names none and the command targets the installed one (`ps -E` on macOS, `/proc/<pid>/cmdline` and
-`environ` on Linux, the command line on Windows), so launching a second instance elsewhere never holds a command up: `ardia browse` and the socket commands wait, polling every 250 ms, until the file or socket appears or Ardia
-has run for 15 s (ardia#12618), and a command that can't wait says "Ardia is still starting… run the command again in
-a few seconds". Past that, it names the missing endpoint in the selected data directory. Enable Settings › Plugins ›
+directory, or names none and the command targets the installed one, by default or by naming that folder with
+`--data-dir` or `ARDIA_DATA_DIR` (symlinks resolved, ardia#12663) (`ps -E` on macOS, `/proc/<pid>/cmdline` and
+`environ` on Linux, the command line on Windows), so launching a second instance elsewhere never holds a command up: `ardia browse`, the socket commands,
+`ardia history`, `ardia pinned`, `ardia scripts install` and `uninstall`, and the hooks' connection (`ardia on`,
+`ardia hooks run`) wait, polling every 250 ms, until the file or socket appears or Ardia has run for 15 s
+(ardia#12618, ardia#12633). A socket nothing accepts on yet, or a control file whose pid is gone, counts as not there
+yet, since a crash leaves both behind until the next launch replaces them. Ctrl+C ends the wait at once, the process
+check included. With two candidate sockets (Linux), a refusal on one is reported over the other being missing
+(ardia#12638). `ardia scripts list` never waits: it reads the installed scripts without control. Past the wait, it names the missing endpoint in the selected data directory. Enable Settings › Plugins ›
 Command Line. On 0.2.50 also check Settings › Advanced › Let programs control Ardia. When the process's age is unknown
 it adds "If Ardia started in the last few seconds, run the command again first." If the process check is unavailable,
 the CLI reports that Ardia may be closed or control disabled. Socket commands also report problems with the control file or directory permissions.

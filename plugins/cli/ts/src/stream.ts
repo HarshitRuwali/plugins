@@ -1,12 +1,12 @@
 import { writeSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { checkSocket, ControlFailure, HELLO_NOTICE, HELLO_WAIT, type HelloWait, NOT_REACHABLE, turnedAwayText } from "./control.ts";
+import { checkSocket, ControlFailure, dataTarget, HELLO_NOTICE, HELLO_WAIT, type HelloWait, NOT_REACHABLE, socketState, socketTarget, turnedAwayText } from "./control.ts";
 import { turnedAway } from "./connection.ts";
 import { dumps, field, type JsonObject, object, parse, same, TooDeep, type Value } from "./json.ts";
 import { peerUid } from "./libc.ts";
 import { baseName, errnoOf, LINUX, strerror, uid } from "./paths.ts";
 import { MAX_LINE_BYTES, MIN_APP_PROTOCOL, PROTOCOL } from "./protocol.ts";
-import { firstAccepting } from "./socket-folder.ts";
+import { firstOpening, type SeenProbe, type SocketState, type StartupWatch, SYSTEM_WATCH } from "./startup.ts";
 import { formatG } from "./util/numbers.ts";
 import { strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
@@ -24,6 +24,7 @@ export class Unreachable extends Error {
   constructor(
     message: string,
     public sent = false,
+    readonly state: SocketState = "unusable",
   ) {
     super(message);
   }
@@ -33,7 +34,7 @@ export class Incompatible extends Unreachable {}
 
 export class Stopped extends Unreachable {
   constructor() {
-    super("stopped");
+    super("stopped", false, "final");
   }
 }
 
@@ -332,7 +333,8 @@ function connectSocket(path: string, timeout: number, stopped?: AbortSignal): Pr
       settle();
       const errno = errnoOf(error);
       socket.destroy();
-      reject(errno === ENOENT || errno === ECONNREFUSED ? unreachable() : unreachable(`${name}: ${strerror(errno)}`));
+      if (errno === ENOENT) reject(new Unreachable(NOT_REACHABLE, false, "missing"));
+      else reject(errno === ECONNREFUSED ? new Unreachable(NOT_REACHABLE, false, "refused") : unreachable(`${name}: ${strerror(errno)}`));
     });
   });
 }
@@ -342,24 +344,28 @@ function socketFd(socket: Socket): number | undefined {
   return typeof fd === "number" ? fd : undefined;
 }
 
-function checked(path: string, candidates: readonly string[]): void {
+function checked(path: string, candidates: readonly string[], seen: SeenProbe): void {
   try {
-    checkSocket(path, candidates);
+    checkSocket(path, candidates, seen);
   } catch (error) {
-    if (error instanceof ControlFailure && error.failure.kind === "unreachable") throw new Unreachable(error.failure.message);
+    if (error instanceof ControlFailure && error.failure.kind === "unreachable") throw new Unreachable(error.failure.message, false, socketState(error));
     throw error;
   }
 }
 
-export async function connectStream(paths: string | readonly [string, ...string[]], caller: Value, timeout = CONNECT_TIMEOUT, wait: HelloWait = HELLO_WAIT, stopped?: AbortSignal): Promise<StreamConnection> {
+export async function connectStream(paths: string | readonly [string, ...string[]], caller: Value, timeout = CONNECT_TIMEOUT, wait: HelloWait = HELLO_WAIT, stopped?: AbortSignal, watch: StartupWatch = SYSTEM_WATCH): Promise<StreamConnection> {
   const candidates = typeof paths === "string" ? ([paths] as const) : paths;
-  const { path, socket } = await firstAccepting(
+  const { path, socket } = await firstOpening(
     candidates,
-    async (path) => {
-      checked(path, candidates);
+    async (path, seen) => {
+      if (stopped?.aborted) throw new Stopped();
+      checked(path, candidates, seen);
       return { path, socket: await connectSocket(path, timeout, stopped) };
     },
-    (error) => error instanceof Unreachable && !(error instanceof Stopped),
+    (error) => (error instanceof Unreachable ? error.state : "final"),
+    watch,
+    candidates.length > 1 ? dataTarget() : socketTarget(candidates[0]),
+    stopped,
   );
   const name = baseName(path);
   const fd = socketFd(socket);

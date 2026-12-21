@@ -42,6 +42,7 @@ export async function serveScripts(args: ScriptsArgs, argv: string[]): Promise<n
     finish(call, 141);
     return 141;
   }
+  call.noteErrorCode(ending.errorCode);
   finish(call, ending.status);
   if (ending.exitFlushFails) {
     toStderr(FLUSH_FAILURE);

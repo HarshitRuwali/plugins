@@ -62,15 +62,15 @@ export function socketOrder(candidates: readonly [string, ...string[]]): readonl
   return [chosen, ...candidates.filter((file) => file !== chosen)];
 }
 
-export async function firstAccepting<T>(order: readonly [string, ...string[]], open: (file: string) => Promise<T>, fallsThrough: (error: unknown) => boolean): Promise<T> {
-  let first: unknown;
+export async function firstAccepting<T>(order: readonly [string, ...string[]], open: (file: string) => Promise<T>, fallsThrough: (error: unknown) => boolean, absent: (error: unknown) => boolean): Promise<T> {
+  let reported: { error: unknown; absent: boolean } | undefined;
   for (const file of order) {
     try {
       return await open(file);
     } catch (error) {
       if (!fallsThrough(error)) throw error;
-      first ??= error;
+      if (reported === undefined || (reported.absent && !absent(error))) reported = { error, absent: absent(error) };
     }
   }
-  throw first;
+  throw reported?.error;
 }

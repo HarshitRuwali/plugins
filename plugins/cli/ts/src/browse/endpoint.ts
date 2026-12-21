@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import { constants } from "node:os";
-import { installedDataDir, missingControl, namedDataRoot, NOT_REACHABLE } from "../control.ts";
+import { dataTarget, installedDataDir, missingControl, namedDataRoot, NOT_REACHABLE } from "../control.ts";
 import { parse, parseText } from "../json.ts";
 import { codeOf, errnoOf, LINUX, uid } from "../paths.ts";
 import { addSecret, redact } from "../redact.ts";
@@ -236,7 +236,7 @@ export type ControlRecord = {
   readonly served?: string;
 };
 
-export function readControlFile(file: string, signal: (pid: number, sig: 0) => unknown = (target, sig) => process.kill(target, sig), probeSocket = true, named?: string, seen: SeenProbe = scopedSeen({ root: named ?? installedDataDir(), isDefault: named === undefined })): ControlRecord {
+export function readControlFile(file: string, signal: (pid: number, sig: 0) => unknown = (target, sig) => process.kill(target, sig), probeSocket = true, named?: string, seen: SeenProbe = scopedSeen(dataTarget(named))): ControlRecord {
   const label = file.slice(file.lastIndexOf("/") + 1);
   let fd: number;
   try {
@@ -271,7 +271,7 @@ export function readControlFile(file: string, signal: (pid: number, sig: 0) => u
   if (typeof token === "string") addSecret(token);
   if (!(pid !== undefined && pid > 1n && pid < 2n ** 31n)) throw new EndpointError(NOT_REACHABLE);
   const state = pidState(Number(pid), signal);
-  if (state === "gone") throw new EndpointError(NOT_REACHABLE);
+  if (state === "gone") throw new ControlMissing(NOT_REACHABLE);
   const probed = state === "unsignalable" && probeSocket ? servedSocket(Number(pid), announcePaths(file, LINUX, named)) : undefined;
   if (probed !== undefined && "problem" in probed) throw new EndpointError(`${NOT_REACHABLE} (${probed.problem})`);
   const record = { file, label, port, browser, token: typeof token === "string" ? token : null, pid, generation: pyInt(control.get("generation")) ?? null };
@@ -334,12 +334,13 @@ export async function fromControl(
   call: EndpointCall = askSocket,
   pids?: (pid: number, sig: 0) => unknown,
   named?: string,
-  seen: SeenProbe = scopedSeen({ root: named ?? installedDataDir(), isDefault: named === undefined }),
+  seen: SeenProbe = scopedSeen(dataTarget(named)),
 ): Promise<Endpoint> {
   let record = readControlFile(file, pids, true, named, seen);
   const candidates = record.served === undefined ? announcePaths(file, LINUX, named) : ([record.served] as const);
   const servedBy = Number(record.pid);
   const others = new Set<string>();
+  const absent = new Set<unknown>();
   const used: { socket: string | null; unsafe: UnsafeSocket | null } = { socket: null, unsafe: null };
   let answer: unknown;
   try {
@@ -354,10 +355,12 @@ export async function fromControl(
           if (error instanceof OtherInstance) others.add(candidate);
           else if (error instanceof UnsafeSocket) used.unsafe ??= error;
           else if (!(error instanceof NotConnected)) used.socket = candidate;
+          else if (socketProblem(candidate) === "missing") absent.add(error);
           throw error;
         }
       },
       passedOver,
+      (error) => absent.has(error),
     );
   } catch (thrown) {
     const error = thrown instanceof NotConnected && used.unsafe !== null ? used.unsafe : thrown;
@@ -419,7 +422,8 @@ export async function resolve(config: EndpointConfig, signal: AbortSignal | null
     },
     (error) => error instanceof ControlMissing,
     watch,
-    { root: named ?? installedDataDir(), isDefault: named === undefined },
+    dataTarget(named),
+    signal ?? undefined,
   );
   checkCancelled(signal);
   return found;
