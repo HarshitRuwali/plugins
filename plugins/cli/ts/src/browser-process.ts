@@ -203,6 +203,7 @@ function* launchLine(ardia: ArdiaProcess, platform: NodeJS.Platform): Asking<Lau
     try {
       const read = (part: string) => readFileSync(`/proc/${ardia.pid}/${part}`, "utf8");
       const cmdline = read("cmdline");
+      if (cmdline === "") return "exited";
       const launch = linuxLaunch(cmdline, read("environ"), () => openFilesOf(ardia.pid));
       if (launch !== undefined) return launch;
       title = exactLaunch(cmdline, "").args.join(" ");
