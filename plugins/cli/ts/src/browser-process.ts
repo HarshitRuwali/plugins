@@ -1,12 +1,13 @@
 import { execFile, spawnSync } from "node:child_process";
-import { readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { purePath, realpath, uid } from "./paths.ts";
 
 export type BrowserSeen = { running: false } | { running: true; uptime: number | null };
 
-export type DataTarget = { readonly root: string; readonly isDefault: boolean };
+export type DataTarget = { readonly root: string; readonly isDefault: boolean; readonly alsoServedBy?: readonly string[] };
 
-export type ExactLaunch = { readonly args: readonly string[]; readonly env: readonly string[] };
+export type ExactLaunch = { readonly args: readonly string[]; readonly env: readonly string[]; readonly lockedDirs?: readonly string[] };
 
 export type Launch = string | ExactLaunch;
 
@@ -38,9 +39,9 @@ export function ardiaProcesses(listing: string, platform: NodeJS.Platform, execu
     const ardia = { pid: Number(row[1]), uptime: elapsedSeconds(row[3] ?? "") };
     const command = row[4] ?? "";
     if (platform === "darwin" && /\.app\/Contents\/MacOS\/[Aa]rdia$/u.test(command)) found.push(ardia);
-    if (platform === "linux" && command === "chrome") {
+    if (platform === "linux" && (command === "ardia" || command === "chrome")) {
       try {
-        if (executable(row[1]).replace(/ \(deleted\)$/u, "").endsWith("/lib/ardia/chrome")) found.push(ardia);
+        if (executable(row[1]).replace(/ \(deleted\)$/u, "").endsWith(`/lib/ardia/${command}`)) found.push(ardia);
       } catch {}
     }
   }
@@ -90,7 +91,18 @@ export function exactLaunch(cmdline: string, environ: string): ExactLaunch {
   return { args: entries(cmdline), env: entries(environ) };
 }
 
-function exactDataDirs(launch: ExactLaunch): string[] {
+const DATA_DIR_LOCKS = new Set(["ardia-engine.lock", "ardia-profile.lock", "ardia.lock"]);
+
+export function linuxLaunch(cmdline: string, environ: string, openFiles: () => readonly string[]): ExactLaunch | undefined {
+  const launch = exactLaunch(cmdline, environ);
+  const titleReplacedBoth = launch.env.length === 0;
+  if (!titleReplacedBoth || childProcess(launch)) return launch;
+  const lockedDirs = openFiles().filter((file) => DATA_DIR_LOCKS.has(basename(file))).map((file) => dirname(file));
+  return lockedDirs.length === 0 ? undefined : { ...launch, lockedDirs };
+}
+
+function exactDataDirs(launch: ExactLaunch): readonly string[] {
+  if (launch.lockedDirs !== undefined) return launch.lockedDirs;
   const named: string[] = [];
   launch.args.forEach((arg, at) => {
     if (arg === "--data-dir" && at + 1 < launch.args.length) named.push(launch.args[at + 1] as string);
@@ -102,14 +114,15 @@ function exactDataDirs(launch: ExactLaunch): string[] {
 
 export function servesDataDir(launch: Launch | null | undefined, target: DataTarget): boolean {
   if (launch === null || launch === undefined) return target.isDefault;
-  const wanted = [comparableDir(target.root), realDir(target.root)];
+  const wanted = [target.root, ...(target.alsoServedBy ?? [])].flatMap((dir) => [comparableDir(dir), realDir(dir)]);
+  const serves = (value: string) => value !== "" && (wanted.includes(comparableDir(value)) || (value.startsWith("/") && existsSync(value) && wanted.includes(realDir(value))));
   if (typeof launch !== "string") {
     const named = exactDataDirs(launch);
-    return named.length === 0 ? target.isDefault : named.some((value) => value !== "" && (wanted.includes(comparableDir(value)) || (value.startsWith("/") && wanted.includes(realDir(value)))));
+    return named.length === 0 ? target.isDefault : named.some(serves);
   }
   const named = [...launch.matchAll(NAMES_DATA_DIR)].map((found) => launch.slice(found.index + found[0].length));
   if (named.length === 0) return target.isDefault;
-  return named.some((rest) => namedValues(rest).some((value) => value !== "" && wanted.includes(comparableDir(value))));
+  return named.some((rest) => namedValues(rest).some(serves));
 }
 
 const CHILD_PROCESS = /(?:^|\s)--type(?:=|\s)/u;
@@ -117,7 +130,7 @@ const CHILD_PROCESS = /(?:^|\s)--type(?:=|\s)/u;
 export function childProcess(launch: Launch | null): boolean {
   if (launch === null) return false;
   if (typeof launch === "string") return CHILD_PROCESS.test(launch);
-  return launch.args.some((arg) => arg === "--type" || arg.startsWith("--type="));
+  return launch.args.some((arg) => arg === "--type" || arg.startsWith("--type=")) || (launch.args.length === 1 && CHILD_PROCESS.test(launch.args[0] as string));
 }
 
 export function seenFor(found: readonly ArdiaProcess[], target: DataTarget | undefined, youngerThan: number, launchOf: (ardia: ArdiaProcess) => Launch | null): BrowserSeen {
@@ -158,14 +171,33 @@ export function answerSoon({ command, args, timeout }: Ask, signal?: AbortSignal
   });
 }
 
+function openFilesOf(pid: number): string[] {
+  const folder = `/proc/${pid}/fd`;
+  return readdirSync(folder).flatMap((fd) => {
+    try {
+      return [readlinkSync(`${folder}/${fd}`)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const LOCK_TRIES = 10;
+const LOCK_PAUSE: Ask = { command: "/bin/sleep", args: ["0.05"], timeout: 500 };
+
 function* launchLine(ardia: ArdiaProcess, platform: NodeJS.Platform): Asking<Launch | null> {
   if (ardia.launch !== undefined) return ardia.launch;
   if (platform !== "linux") return (yield { command: "/bin/ps", args: ["-E", "-ww", "-o", "command=", "-p", String(ardia.pid)], timeout: 500 })?.trim() ?? null;
-  try {
-    const read = (part: string) => readFileSync(`/proc/${ardia.pid}/${part}`, "utf8");
-    return exactLaunch(read("cmdline"), read("environ"));
-  } catch {
-    return null;
+  for (let tries = 1; ; tries += 1) {
+    try {
+      const read = (part: string) => readFileSync(`/proc/${ardia.pid}/${part}`, "utf8");
+      const launch = linuxLaunch(read("cmdline"), read("environ"), () => openFilesOf(ardia.pid));
+      if (launch !== undefined) return launch;
+    } catch {
+      return null;
+    }
+    if (tries === LOCK_TRIES) return null;
+    yield LOCK_PAUSE;
   }
 }
 

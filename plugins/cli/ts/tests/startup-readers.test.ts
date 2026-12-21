@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } 
 import net from "node:net";
 import path from "node:path";
 import "./libc-loaded.ts";
-import { answerSoon, type Ask, browserSeenSoon, exactLaunch, servesDataDir } from "../src/browser-process.ts";
-import { ControlMissing, resolve } from "../src/browse/endpoint.ts";
+import { answerSoon, type Ask, browserProcesses, browserSeenSoon, childProcess, exactLaunch, type Launch, linuxLaunch, servesDataDir } from "../src/browser-process.ts";
+import { ControlMissing, fromControl, resolve } from "../src/browse/endpoint.ts";
 import { ControlFailure, dataTarget, installedDataDir, socketFiles, withSession } from "../src/control.ts";
 import { requireControl } from "../src/control-file.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
@@ -12,6 +12,7 @@ import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.t
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
+import { retitledArdia } from "./young-ardia.ts";
 
 const NOT_LINUX = process.platform !== "linux";
 const SAVED = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ARDIA_CONFIG_HOME", "ARDIA_DATA_DIR", "ARDIA_HOST"] as const;
@@ -197,6 +198,72 @@ test("the installed folder named explicitly is the default target, however it is
   expect(socketFiles(installed)).toEqual([path.join(installed, "ArdiaControl.sock")]);
 });
 
+test("the Linux probe knows Ardia by its current and its older executable name, and not the ardia command", () => {
+  const seen = (name: string, exe: string) => browserProcesses(`${process.pid + 1} S 00:03 ${name}`, "linux", () => exe).running;
+  expect(seen("ardia", "/usr/lib/ardia/ardia")).toBe(true);
+  expect(seen("ardia", "/usr/lib/ardia/ardia (deleted)")).toBe(true);
+  expect(seen("chrome", "/usr/lib/ardia/chrome")).toBe(true);
+  expect(seen("ardia", "/home/me/.local/share/ardia/cli/0.11.0/bin/ardia")).toBe(false);
+  expect(seen("chrome", "/opt/google/chrome/chrome")).toBe(false);
+});
+
+test("a Linux Ardia whose title replaced its arguments and environment is known by the locks it holds", () => {
+  const title = "/usr/lib/ardia/ardia --data-dir --no-sandbox /tmp/my data\0";
+  const blank = "\0".repeat(40);
+  const held = (...files: string[]) => linuxLaunch(title, blank, () => ["/dev/null", "socket:[1]", ...files]) as Launch;
+  const scratchDir = { root: "/tmp/my data", isDefault: false };
+  expect(servesDataDir(held("/tmp/my data/ardia-engine.lock"), scratchDir)).toBe(true);
+  expect(servesDataDir(held("/tmp/other/ardia-engine.lock"), scratchDir)).toBe(false);
+  expect(servesDataDir(held("/tmp/other/ardia-engine.lock"), dataTarget())).toBe(false);
+  const installed = held("/home/me/.config/ardia/ardia-profile.lock", "/home/me/.local/share/ardia-gpui/ardia.lock");
+  for (const root of ["/home/me/.config/ardia", "/home/me/.local/share/ardia-gpui"]) expect(servesDataDir(installed, { root, isDefault: true })).toBe(true);
+  expect(linuxLaunch(title, blank, () => ["/tmp/my data/Default/LOCK"])).toBeUndefined();
+  expect(linuxLaunch("/usr/lib/ardia/ardia\0", "HOME=/home/me\0", () => ["/tmp/other/ardia.lock"])?.lockedDirs).toBeUndefined();
+  const renderer = linuxLaunch("/usr/lib/ardia/ardia --type=renderer --lang=en-US\0", blank, () => []);
+  expect(childProcess(renderer as Launch)).toBe(true);
+  expect(childProcess(held("/tmp/my data/ardia.lock"))).toBe(false);
+});
+
+test.skipIf(NOT_LINUX)("the probe waits the moment between a new title and the first lock", async () => {
+  const target = { root: t.data, isDefault: false };
+  const browser = await retitledArdia(t.root, path.join(t.data, "ardia-engine.lock"), 100);
+  try {
+    const seen = await browserSeenSoon(target, STARTUP_GRACE);
+    expect(seen.running && seen.uptime !== null && seen.uptime < STARTUP_GRACE).toBe(true);
+    const elsewhere = await browserSeenSoon({ root: t.root, isDefault: false }, STARTUP_GRACE);
+    expect(elsewhere.running && elsewhere.uptime !== null && elsewhere.uptime < STARTUP_GRACE).toBe(false);
+  } finally {
+    browser.kill();
+  }
+});
+
+test.skipIf(NOT_LINUX)("a command with no data dir knows a browser launched on either installed folder", () => {
+  const gpui = path.join(t.root, ".local/share/ardia-gpui");
+  const launch = (dir: string) => exactLaunch(`/usr/lib/ardia/ardia\0--data-dir=${dir}\0`, "");
+  for (const dir of [gpui, installedDataDir()]) expect(servesDataDir(launch(dir), dataTarget())).toBe(true);
+  expect(servesDataDir(launch(t.data), dataTarget())).toBe(false);
+  expect(servesDataDir(launch(gpui), dataTarget(installedDataDir()))).toBe(false);
+});
+
+test("ardia browse retries a refusing socket whose control file holds no token", async () => {
+  const file = path.join(t.data, "ArdiaControl.json");
+  writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", pid: process.pid }), { mode: 0o600 });
+  await refusingSocket(path.join(t.data, "ArdiaControl.sock"));
+  const watch = watching(true);
+  const failure = await resolve({ ws: null, port: null, data_dir: t.data }, null, watch).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ControlMissing);
+  expect(messageOf(failure)).toContain("ECONNREFUSED");
+  expect(watch.clock()).toBe(WAITED);
+});
+
+test("a control file whose pid now belongs to someone else counts as not open yet", async () => {
+  controlFile(t.data);
+  const denied = () => {
+    throw Object.assign(new Error("EPERM"), { code: "EPERM", errno: -1 });
+  };
+  await expect(fromControl(path.join(t.data, "ArdiaControl.json"), null, undefined, denied, t.data)).rejects.toBeInstanceOf(ControlMissing);
+});
+
 test("a launch and a command that name one folder through a symlink match", () => {
   const real = folder(path.join(t.root, "real dir"));
   const link = path.join(t.root, "link");
@@ -205,6 +272,8 @@ test("a launch and a command that name one folder through a symlink match", () =
   expect(servesDataDir(launch(real), { root: link, isDefault: false })).toBe(true);
   expect(servesDataDir(launch(link), { root: real, isDefault: false })).toBe(true);
   expect(servesDataDir(launch(link), { root: t.data, isDefault: false })).toBe(false);
+  expect(servesDataDir(`/A.app/Contents/MacOS/Ardia --data-dir ${link} HOME=/Users/me`, { root: real, isDefault: false })).toBe(true);
+  expect(servesDataDir(`/A.app/Contents/MacOS/Ardia --data-dir ${link}2 HOME=/Users/me`, { root: real, isDefault: false })).toBe(false);
 });
 
 const TASKS = '"Ardia.exe","4242","Console","1","200,000 K"';

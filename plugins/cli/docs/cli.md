@@ -2471,7 +2471,8 @@ If the socket or control file is missing, the CLI checks for a running Ardia pro
 same data directory is still starting. A young Ardia counts only when its `--data-dir` or `ARDIA_DATA_DIR` names that
 directory, or names none and the command targets the installed one, by default or by naming that folder with
 `--data-dir` or `ARDIA_DATA_DIR` (symlinks resolved, ardia#12663) (`ps -E` on macOS, `/proc/<pid>/cmdline` and
-`environ` on Linux, the command line on Windows), so launching a second instance elsewhere never holds a command up: `ardia browse`, the socket commands,
+`environ` on Linux, or the folders of the `ardia-engine.lock`, `ardia-profile.lock` and `ardia.lock` it holds open once
+Chromium's process title has replaced both, the command line on Windows), so launching a second instance elsewhere never holds a command up: `ardia browse`, the socket commands,
 `ardia history`, `ardia pinned`, `ardia scripts install` and `uninstall`, and the hooks' connection (`ardia on`,
 `ardia hooks run`) wait, polling every 250 ms, until the file or socket appears or Ardia has run for 15 s
 (ardia#12618, ardia#12633). A socket nothing accepts on yet, or a control file whose pid is gone, counts as not there

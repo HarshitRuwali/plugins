@@ -87,8 +87,9 @@ export function dataRoot(dataDir: string | undefined): string {
   return namedDataRoot(dataDir) ?? installedDataDir();
 }
 
-export function dataTarget(root: string = installedDataDir()): DataTarget {
+export function dataTarget(root?: string): DataTarget {
   const installed = LINUX ? [installedDataDir(), gpuiDataDir()] : [installedDataDir()];
+  if (root === undefined) return { root: installedDataDir(), isDefault: true, alsoServedBy: installed };
   return { root, isDefault: installed.some((dir) => realDir(dir) === realDir(root)) };
 }
 
