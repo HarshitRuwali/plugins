@@ -541,6 +541,15 @@ export function controlSocket(state: AppTabState): string | null {
   return path.join(root, SOCKET_FILE);
 }
 
+export function socketDenied(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return false;
+  } catch (error) {
+    return ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
 export function socketProblem(file: string): "missing" | "unsafe" | null {
   const stat = socketStat(file);
   return typeof stat === "string" ? stat : null;
