@@ -178,6 +178,18 @@ describe("unified read with smart in-tab fetch and transparent tab fallback", ()
               body: '<html><head><title>App</title></head><body><div id="root"></div><noscript>Please enable JavaScript to continue.</noscript></body></html>',
             };
           }
+          if (url.includes("/prerendered")) {
+            return {
+              url,
+              finalUrl: url,
+              status: 200,
+              ok: true,
+              contentType: "text/html",
+              wasHtml: true,
+              binary: false,
+              body: '<html><head><title>Skill</title><script type="module" crossorigin src="/assets/index-C3Gzr4kO.js"></script></head><body><div id="root"><main class="seo-shell"><h1>Design Skill</h1><p>A design skill for AI coding agents: rules for layout, spacing, type and colour, reference screens to copy from, and a checker.</p></main></div></body></html>',
+            };
+          }
           return { url, finalUrl: url, status: 200, ok: true, contentType: "application/pdf", binary: true, body: "" };
         }),
       };
@@ -188,14 +200,14 @@ describe("unified read with smart in-tab fetch and transparent tab fallback", ()
     };
 
     const ctx = { state, options: {}, stdin: null } as never;
-    const urls = ["https://app.example/fast", "https://cross.other/cors", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken"];
+    const urls = ["https://app.example/fast", "https://cross.other/cors", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken", "https://app.example/prerendered"];
     const res = await cmdRead(ctx, urls);
     const pages = (res.data as Record<string, unknown>)["pages"] as PageRecord[];
 
-    expect(fetched).toEqual([["https://app.example/fast", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken"]]);
+    expect(fetched).toEqual([["https://app.example/fast", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken", "https://app.example/prerendered"]]);
     expect(fetchTimeouts).toEqual([TRY_FETCH_SECONDS]);
     expect(res.failed).toBe(false);
-    expect(tabCalls).toEqual(["https://cross.other/cors", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken"]);
+    expect(tabCalls).toEqual(["https://cross.other/cors", "https://app.example/spa", "https://app.example/report.pdf", "https://app.example/broken", "https://app.example/prerendered"]);
     expect(createdTargets.length).toBeGreaterThan(0);
     expect(pages.map((p) => p["url"])).toEqual(urls);
     expect(pages[0]?.["source"]).toBe("fetch");
@@ -205,6 +217,8 @@ describe("unified read with smart in-tab fetch and transparent tab fallback", ()
     expect(String(pages[2]?.["text"])).toContain("Hydrated content for https://app.example/spa");
     expect(pages[3]?.["source"]).toBe("browser");
     expect(pages[4]?.["source"]).toBe("browser");
+    expect(pages[5]?.["source"]).toBe("browser");
+    expect(String(pages[5]?.["text"])).toContain("Hydrated content for https://app.example/prerendered");
   });
 
   test("--tabs and --js force background tabs without attempting in-tab fetch", async () => {

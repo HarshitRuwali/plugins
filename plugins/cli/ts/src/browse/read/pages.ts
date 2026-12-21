@@ -19,7 +19,7 @@ import { htmlLinks, postProcess } from "./readurl.ts";
 import { dedupeChrome } from "./chrome.ts";
 import { blockedReason, extractedOf, fetchingPage, fetchInTab, inTabFetchOf, MAX_URLS, urlOrigin } from "./tabfetch.ts";
 import { carriesCredentials, EXACT_TRUST, type HopGuard, hopGuard, type Pinned, UrlCredentials } from "./netguard.ts";
-import { AutoPdf, type Fetched, fetchUrl, run as fetchRun, SPA_HTML_MARKER } from "./fetch.ts";
+import { AutoPdf, type Fetched, fetchUrl, looksLikeAppShell, run as fetchRun } from "./fetch.ts";
 import { pageIsPdf, pageText } from "./pdftext.ts";
 import { afterSameDocument, arrivedText, beforeNavigating, settle, SETTLE_LIMIT } from "./settle.ts";
 import { formatG, groupThousands } from "../../util/numbers.ts";
@@ -1262,7 +1262,7 @@ function fetchedRecordOf(
         if (trimmed.length === 0 || (trimmed.length < 600 && SPA_SHELL.test(trimmed))) return null;
       } else {
         if (trimmed.length < MIN_USEFUL) return null;
-        if (trimmed.length < 600 && (SPA_HTML_MARKER.test(rawBody) || SPA_SHELL.test(trimmed))) return null;
+        if (trimmed.length < 600 && (looksLikeAppShell(rawBody) || SPA_SHELL.test(trimmed))) return null;
       }
     } else if (trimmed.length === 0) {
       return null;

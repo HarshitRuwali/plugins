@@ -456,7 +456,13 @@ export function fastResult(url: string, found: FastResult): Result {
   );
 }
 
-export const SPA_HTML_MARKER = /<div[^>]+id=["'](?:root|app|__next|__nuxt)["'][^>]*>\s*<\/div>|<noscript[^>]*>[\s\S]{0,240}(?:enable javascript|javascript (?:is )?required|turn javascript on)/iu;
+const EMPTY_MOUNT_OR_NOSCRIPT = /<div[^>]+id=["'](?:root|app|__next|__nuxt)["'][^>]*>\s*<\/div>|<noscript[^>]*>[\s\S]{0,240}(?:enable javascript|javascript (?:is )?required|turn javascript on)/iu;
+const APP_MOUNT = /<(?:div|main|section)\b[^>]*\bid=["'](?:root|app|__next|__nuxt|___gatsby|svelte)["']/iu;
+const APP_BUNDLE = /<script\b[^>]*\btype=["']module["'][^>]*\bsrc=|<script\b[^>]*\bsrc=[^>]*\btype=["']module["']|<link\b[^>]*\brel=["']modulepreload["']|<script\b[^>]*\bid=["']__NEXT_DATA__["']|\bwindow\.__NUXT__\s*=/iu;
+
+export function looksLikeAppShell(html: string): boolean {
+  return EMPTY_MOUNT_OR_NOSCRIPT.test(html) || (APP_MOUNT.test(html) && APP_BUNDLE.test(html));
+}
 
 export async function run(given: string, options: ReadOptions, globalOptions: ReadOptions, guard: HopGuard | null = null): Promise<Result> {
   const url = normalizeUrl(given);
@@ -520,7 +526,7 @@ export async function run(given: string, options: ReadOptions, globalOptions: Re
   let title = "";
   let spaHint = false;
   if (!options["raw"] && kind === "text/html") {
-    spaHint = SPA_HTML_MARKER.test(text);
+    spaHint = looksLikeAppShell(text);
     const extracted = extractHtml(text, true, Boolean(options["nav"]), final);
     content = extracted.content;
     title = extracted.title;
