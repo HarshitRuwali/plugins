@@ -2,7 +2,7 @@ import { ParamsError, strictJson } from "../cdp/params.ts";
 import { BrowseError, Gated, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { flag } from "../metrics.ts";
-import { appCall, appTabMap, ControlRefused } from "../state/apptabs.ts";
+import { appCall, ControlRefused, listedAppTab } from "../state/apptabs.ts";
 import type { Page } from "../state/page.ts";
 import { refuseOnBorrowed } from "./borrowed.ts";
 import { allow, PERMISSIONS } from "./permissions.ts";
@@ -82,7 +82,7 @@ async function goOffscreen(ctx: Ctx, page: Page): Promise<boolean> {
   const state = ctx.state;
   if (state.endpoint === null || state.endpoint.explicit) return false;
   if (await engineOffscreen(state, page.targetId)) return true;
-  const appTab = (await appTabMap(state)).get(page.targetId);
+  const appTab = await listedAppTab(state, page.targetId, { created: state.created.has(page.targetId) });
   if (!appTab) throw new BrowseError(`${NEEDS_HIDDEN_TAB}. Ardia doesn't list this session's tab. ${OPEN_ONE}`, null, "viewport_needs_hidden_tab");
   try {
     await appCall(state, "offscreen", { tab: appTab }, OFFSCREEN_TIMEOUT);

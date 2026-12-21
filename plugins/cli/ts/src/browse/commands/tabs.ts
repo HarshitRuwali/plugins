@@ -4,7 +4,7 @@ import { Cancelled, shield } from "../cdp/cancel.ts";
 import { BrowseError, CdpError, ConnectionLost, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { flag } from "../metrics.ts";
-import { appCall, appTabMap, ControlRefused } from "../state/apptabs.ts";
+import { appCall, appTabMap, ControlRefused, listedAppTab } from "../state/apptabs.ts";
 import { type Element, type Page } from "../state/page.ts";
 import { type TabRow } from "../state/state.ts";
 import * as temptabs from "../state/temptabs.ts";
@@ -112,7 +112,7 @@ async function sourceAppTab(ctx: Ctx, which: string | undefined): Promise<string
   if (directAppTab(which, state.labels)) return which;
   await state.refreshTargets();
   const targetId = await state.findTab(which as string);
-  const app = (await appTabMap(state)).get(targetId);
+  const app = await listedAppTab(state, targetId, { created: state.created.has(targetId) });
   if (!app) throw new BrowseError(`Ardia doesn't list tab [${state.tabId(targetId)}], so it can't be cloned`, null, "tab_gone");
   return app;
 }
@@ -294,7 +294,7 @@ export async function focusTabCmd(ctx: Ctx, which: string | undefined): Promise<
   await state.refreshTargets();
   const targetId = which !== undefined ? await state.findTab(which) : state.current;
   if (targetId === null) throw new BrowseError("This session has no current tab to focus", null, "no_session_tab");
-  const appTabId = (await appTabMap(state)).get(targetId);
+  const appTabId = await listedAppTab(state, targetId, { created: state.created.has(targetId) });
   if (!appTabId) {
     throw new BrowseError(
       `Ardia doesn't list tab [${state.tabId(targetId)}] in a visible window, so foreground focus cannot be confirmed`,
