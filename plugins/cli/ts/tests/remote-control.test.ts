@@ -112,6 +112,7 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
     expect(clientAuthToken(secret, hostId).length).toBeGreaterThan(20);
 
     const seenCiphertexts: string[] = [];
+    const seenMethods: string[] = [];
     let switchToLocal = false;
     const sessions = new Map<string, { crypto: RemoteCryptoSession; greeted: boolean }>();
 
@@ -149,6 +150,7 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
             if (!state) return;
             const plain = state.crypto.open("c2h", Number(msg["seq"]), ct).toString("utf8");
             const req = JSON.parse(plain) as { id: number; method: string };
+            seenMethods.push(req.method);
             if (req.method === "plugins.remove" && switchToLocal) serveHostCommand(["use", "local"], storeFile);
             const replyObj =
               req.method === "hello"
@@ -249,6 +251,23 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
       expect(switched).toEqual(["ardia plugins remove: that Ardia doesn't take it from the ardia command; remove tool on its own machine"]);
       expect(resolveRemoteHost(storeFile)).toBeNull();
       expect(existsSync(local)).toBe(true);
+
+      switchToLocal = false;
+      serveHostCommand(["use", "Live Mac"], storeFile);
+      const asked = seenMethods.length;
+      const realEnv = process.env;
+      let reads = 0;
+      const localStore = path.join(dir, "no-hosts.json");
+      process.env = new Proxy(realEnv, {
+        get: (env, key) => (key !== "ARDIA_REMOTE_HOSTS_PATH" ? env[key as string] : reads++ === 0 ? localStore : storeFile),
+      });
+      try {
+        expect(await runPlugins("remove", { data_dir: data, name: "tool" }, switchedIo)).toBe(0);
+      } finally {
+        process.env = realEnv;
+      }
+      expect(seenMethods.length).toBe(asked);
+      expect(existsSync(local)).toBe(false);
 
       expect(seenCiphertexts.length).toBeGreaterThanOrEqual(8);
       expect(seenCiphertexts.join("|")).not.toContain("tabs.list");

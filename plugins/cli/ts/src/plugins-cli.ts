@@ -5,7 +5,7 @@ import { type Args, type Io } from "./cli-command.ts";
 import * as files from "./config-files.ts";
 import { ConfigError } from "./config-files.ts";
 import { call as callControl, ControlFailure, errorCode, type Failure, Unsendable } from "./control.ts";
-import { resolveRemoteHost } from "./remote.ts";
+import { type RemoteHost, resolveRemoteHost } from "./remote.ts";
 import { dumps, type JsonObject, type Value } from "./json.ts";
 import { listAt, openAt, renamePaths } from "./libc.ts";
 import { expandUser, join, purePath } from "./paths.ts";
@@ -30,24 +30,24 @@ function pluginsFolder(args: Args): string {
   return join(files.places(args["data_dir"] as string | undefined).folder, "plugins");
 }
 
-function targetsRemote(): boolean {
+function chosenHost(): RemoteHost | null | undefined {
   try {
-    return resolveRemoteHost() !== null;
+    return resolveRemoteHost();
   } catch {
-    return true;
+    return undefined;
   }
 }
 
 async function ask(args: Args, method: string, params: Value | undefined, timeout = 30): Promise<Reply> {
-  const remote = targetsRemote();
+  const host = chosenHost();
   try {
-    return { ok: true, result: await callControl(args["data_dir"] as string | undefined, method, params, timeout) };
+    return { ok: true, result: await callControl(args["data_dir"] as string | undefined, method, params, timeout, false, host) };
   } catch (error) {
     if (error instanceof Unsendable) throw error;
     if (!(error instanceof ControlFailure)) throw error;
     const failure = error.failure;
     if (failure.kind === "interrupted") throw new CliError("interrupted", 130, "interrupted");
-    return { ok: false, failure, remote };
+    return { ok: false, failure, remote: host !== null };
   }
 }
 

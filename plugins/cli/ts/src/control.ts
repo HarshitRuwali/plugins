@@ -9,7 +9,7 @@ import { baseName, errnoOf, join, LINUX, purePath, envSet, expandUser, home, str
 import { MIN_APP_PROTOCOL, PROTOCOL, SOCKET_FILE } from "./protocol.ts";
 import { toStderr } from "./printable.ts";
 import { cachedCaller } from "./caller.ts";
-import { openRemoteSession, RemoteCallError, type RemoteSessionHandle, resolveRemoteHost } from "./remote.ts";
+import { openRemoteSession, RemoteCallError, type RemoteHost, type RemoteSessionHandle, resolveRemoteHost } from "./remote.ts";
 import { controlFilePath, firstAccepting, gpuiDataDir, socketOrder, webuiDataDir } from "./socket-folder.ts";
 import { strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
@@ -369,10 +369,10 @@ export class Session {
   }
 }
 
-export async function withSession<T>(dataDir: string | undefined, work: (session: Session) => Promise<T>, wait: HelloWait = HELLO_WAIT, watch: StartupWatch = SYSTEM_WATCH): Promise<T> {
+export async function withSession<T>(dataDir: string | undefined, work: (session: Session) => Promise<T>, wait: HelloWait = HELLO_WAIT, watch: StartupWatch = SYSTEM_WATCH, host?: RemoteHost | null): Promise<T> {
   let remoteHost = null;
   try {
-    remoteHost = resolveRemoteHost();
+    remoteHost = host === undefined ? resolveRemoteHost() : host;
   } catch (error) {
     throw toControlFailure(error);
   }
@@ -430,9 +430,9 @@ export async function withSession<T>(dataDir: string | undefined, work: (session
   }
 }
 
-export async function call(dataDir: string | undefined, method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false): Promise<Value> {
+export async function call(dataDir: string | undefined, method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false, host?: RemoteHost | null): Promise<Value> {
   return withSession(dataDir, async (session) => {
     if (params !== undefined && unsendable(params)) throw new Unsendable();
     return session.call(method, params, timeout, requireOutcome);
-  });
+  }, undefined, undefined, host);
 }
