@@ -31,6 +31,7 @@ beforeEach(() => {
   before = SAVED.map((name) => process.env[name]);
   for (const name of SAVED) delete process.env[name];
   process.env.HOME = t.root;
+  process.env.ARDIA_HOST = "local";
 });
 
 afterEach(() => {
