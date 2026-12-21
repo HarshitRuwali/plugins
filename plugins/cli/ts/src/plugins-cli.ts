@@ -24,26 +24,10 @@ const ERRNO = constants.errno as Record<string, number>;
 const ENOSYS = ERRNO["ENOSYS"] as number;
 const ENOTSUP_CODES = new Set(["ENOTSUP", "EINVAL", "ENOSYS"].map((name) => ERRNO[name] ?? -1));
 
-type Reply = { ok: true; result: Value } | { ok: false; failure: Failure };
+type Reply = { ok: true; result: Value } | { ok: false; failure: Failure; remote: boolean };
 
 function pluginsFolder(args: Args): string {
   return join(files.places(args["data_dir"] as string | undefined).folder, "plugins");
-}
-
-async function ask(args: Args, method: string, params: Value | undefined, timeout = 30): Promise<Reply> {
-  try {
-    return { ok: true, result: await callControl(args["data_dir"] as string | undefined, method, params, timeout) };
-  } catch (error) {
-    if (error instanceof Unsendable) throw error;
-    if (!(error instanceof ControlFailure)) throw error;
-    const failure = error.failure;
-    if (failure.kind === "interrupted") throw new CliError("interrupted", 130, "interrupted");
-    return { ok: false, failure };
-  }
-}
-
-function lacksMethod(failure: Failure): boolean {
-  return failure.kind === "method" && failure.code === "unknown_method";
 }
 
 function targetsRemote(): boolean {
@@ -52,6 +36,23 @@ function targetsRemote(): boolean {
   } catch {
     return true;
   }
+}
+
+async function ask(args: Args, method: string, params: Value | undefined, timeout = 30): Promise<Reply> {
+  const remote = targetsRemote();
+  try {
+    return { ok: true, result: await callControl(args["data_dir"] as string | undefined, method, params, timeout) };
+  } catch (error) {
+    if (error instanceof Unsendable) throw error;
+    if (!(error instanceof ControlFailure)) throw error;
+    const failure = error.failure;
+    if (failure.kind === "interrupted") throw new CliError("interrupted", 130, "interrupted");
+    return { ok: false, failure, remote };
+  }
+}
+
+function lacksMethod(failure: Failure): boolean {
+  return failure.kind === "method" && failure.code === "unknown_method";
 }
 
 function text(value: Value): string {
@@ -191,7 +192,7 @@ async function cmdList(args: Args, io: Io): Promise<number> {
   if (reply.ok) {
     plugins = reply.result;
   } else {
-    if (targetsRemote()) {
+    if (reply.remote) {
       if (lacksMethod(reply.failure)) return refuseUnknownMethod("list", "see that Ardia's Settings › Plugins; it doesn't list its plugins to the ardia command", io);
       if (reply.failure.kind === "method") {
         io.complain(`ardia plugins list: ${reply.failure.message}`);
@@ -557,8 +558,7 @@ async function cmdRemove(args: Args, io: Io): Promise<number> {
     io.say(`Removed ${name}.`);
     return 0;
   }
-  const failure = reply.failure;
-  const remote = targetsRemote();
+  const { failure, remote } = reply;
   const running = lacksMethod(failure);
   if (running && remote) return refuseUnknownMethod("remove", `that Ardia doesn't take it from the ardia command; remove ${name} on its own machine`, io);
   if (failure.kind === "method" && !running) {
@@ -594,7 +594,7 @@ async function cmdToggle(verb: string, args: Args, io: Io): Promise<number> {
   const reply = await ask(args, verb === "enable" ? "plugins.enable" : "plugins.disable", new Map<string, Value>([["name", name]]));
   if (!reply.ok) {
     if (lacksMethod(reply.failure)) {
-      const remote = targetsRemote();
+      const remote = reply.remote;
       if (!remote && !isInstalled(args, name)) return refuseUnknownMethod(verb, noPluginHere(args, name), io);
       const reason = remote ? undefined : whyNotLoaded(args, name);
       if (reason !== undefined) return refuseUnknownMethod(verb, `Ardia doesn't load ${name}: ${reason}`, io);

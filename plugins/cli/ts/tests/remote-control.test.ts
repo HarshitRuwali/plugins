@@ -112,6 +112,7 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
     expect(clientAuthToken(secret, hostId).length).toBeGreaterThan(20);
 
     const seenCiphertexts: string[] = [];
+    let switchToLocal = false;
     const sessions = new Map<string, { crypto: RemoteCryptoSession; greeted: boolean }>();
 
     const server = Bun.serve({
@@ -148,6 +149,7 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
             if (!state) return;
             const plain = state.crypto.open("c2h", Number(msg["seq"]), ct).toString("utf8");
             const req = JSON.parse(plain) as { id: number; method: string };
+            if (req.method === "plugins.remove" && switchToLocal) serveHostCommand(["use", "local"], storeFile);
             const replyObj =
               req.method === "hello"
                 ? { id: req.id, result: { app: "Ardia", version: "0.3.0", protocol: 4, minClientProtocol: 4 } }
@@ -237,6 +239,15 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
         expect(await runPlugins(verb, { data_dir: data, name }, io)).toBe(1);
         expect(said).toEqual([`ardia plugins ${verb}: ${message}`]);
       }
+      clearHostOverride();
+      switchToLocal = true;
+      const switched: string[] = [];
+      const switchedIo = new Io(false, ["plugins", "remove"]);
+      switchedIo.say = (line: string) => void switched.push(line);
+      switchedIo.complain = (line: string) => void switched.push(line);
+      expect(await runPlugins("remove", { data_dir: data, name: "tool" }, switchedIo)).toBe(1);
+      expect(switched).toEqual(["ardia plugins remove: that Ardia doesn't take it from the ardia command; remove tool on its own machine"]);
+      expect(resolveRemoteHost(storeFile)).toBeNull();
       expect(existsSync(local)).toBe(true);
 
       expect(seenCiphertexts.length).toBeGreaterThanOrEqual(8);
