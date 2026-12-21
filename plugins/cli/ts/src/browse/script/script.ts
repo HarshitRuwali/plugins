@@ -7,7 +7,7 @@ import { OWNERS, register, SKIPPED } from "../commands/index.ts";
 import { canonical } from "../engine/command.ts";
 import { ACTION_NOT_FOLLOWED, actionNotFollowed } from "../engine/heal.ts";
 import { type Healed, runHealed } from "../engine/step.ts";
-import { parse } from "../commands/parse.ts";
+import { normalizeUrl, parse } from "../commands/parse.ts";
 import { BrowseError, ConnectionLost, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { MUTATING } from "../daemon/names.ts";
 import { safeCode } from "../codes.ts";
@@ -18,7 +18,7 @@ import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, re
 import { randomBytes } from "node:crypto";
 import nodePath from "node:path";
 import { defaultPath } from "../media/paths.ts";
-import { newTab, pageTitle } from "../commands/core.ts";
+import { describeRedirect, newTab, pageTitle, PROFILE_NEEDS_NAME } from "../commands/core.ts";
 import { fillFormBatch } from "../commands/act.ts";
 import { closeTab } from "../commands/tabs.ts";
 import { record } from "../state/records.ts";
@@ -710,9 +710,12 @@ function confirmedClosed(state: State): Map<string, ClosedTab> {
 }
 
 async function serveParallelOpenTab(run: ScriptRun, words: string[], index: number, activateRequested: boolean, keepBackground: boolean): Promise<Answer> {
-  const [options, args] = parse(words.slice(2), { "--label": "value", "--background": "bool", "--lean": "bool", "--instant-motion": "bool" });
+  const [options, args] = parse(words.slice(2), { "--label": "value", "--profile": "value", "--background": "bool", "--lean": "bool", "--instant-motion": "bool" });
   const label = (options["label"] as string | undefined) ?? null;
+  const profile = (options["profile"] as string | undefined) ?? null;
+  if (profile === "") throw new Usage(PROFILE_NEEDS_NAME);
   const url = args[0] ?? null;
+  const requested = url ? normalizeUrl(url) : null;
   const background = keepBackground || options["background"] === true;
   const tabOptions: Record<string, unknown> = { ...run.ctx.options };
   if (options["lean"]) tabOptions["lean"] = true;
@@ -739,16 +742,30 @@ async function serveParallelOpenTab(run: ScriptRun, words: string[], index: numb
             state.tabOpening(id);
           },
           activate,
+          profile,
         );
         return [opened, await pageTitle(opened)] as const;
       });
       state.tabOpened(page.targetId);
       const tabId = run.ctx.state.tabId(page.targetId);
       const appTabId = run.ctx.state.appTabs.get(page.targetId) ?? null;
+      const redirect = describeRedirect(requested, page.url);
+      const text = redirect ? `${page.url || "about:blank"}\n${redirect.notice}` : page.url || "about:blank";
       return {
         ok: true,
-        text: page.url || "about:blank",
-        data: { tabId, targetId: page.targetId, url: page.url, title, owned: true, openedBySession: true, ...(appTabId ? { appTabId } : {}), ...(label ? { label } : {}) },
+        text,
+        data: {
+          tabId,
+          targetId: page.targetId,
+          url: page.url,
+          title,
+          owned: true,
+          openedBySession: true,
+          ...(appTabId ? { appTabId } : {}),
+          ...(label ? { label } : {}),
+          ...(profile ? { profile } : {}),
+          ...(redirect ? { requestedUrl: redirect.requestedUrl, redirected: true } : {}),
+        },
         url: page.url,
         ...(activate ? { ranOn: page.targetId } : {}),
       };

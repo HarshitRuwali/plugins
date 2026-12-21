@@ -25,6 +25,7 @@ import "./reading.ts";
 import "./tool.ts";
 import "./here.ts";
 import "./extract.ts";
+import "./layout.ts";
 import "./read-urls.ts";
 import "./interact.ts";
 

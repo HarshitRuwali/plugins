@@ -617,6 +617,32 @@ export async function cmdOpen(ctx: Ctx, argv: string[]): Promise<Result> {
   return openTab(ctx, options, args, target);
 }
 
+export function describeRedirect(requested: string | null, landed: string): { requestedUrl: string; redirected: true; notice: string } | null {
+  if (!requested || !landed || landed === "about:blank") return null;
+  let reqUrl: URL;
+  let endUrl: URL;
+  try {
+    reqUrl = new URL(requested);
+    endUrl = new URL(landed);
+  } catch {
+    return requested !== landed ? { requestedUrl: requested, redirected: true, notice: `→ Redirected from ${requested} to ${landed}` } : null;
+  }
+  if (reqUrl.protocol !== "http:" && reqUrl.protocol !== "https:") {
+    return reqUrl.href !== endUrl.href ? { requestedUrl: requested, redirected: true, notice: `→ Redirected from ${requested} to ${landed}` } : null;
+  }
+  const sameOrigin = reqUrl.origin === endUrl.origin;
+  const normPath = (path: string) => (path === "" ? "/" : path);
+  const samePath = normPath(reqUrl.pathname) === normPath(endUrl.pathname);
+  const sameSearch = reqUrl.search === endUrl.search;
+  const sameHash = reqUrl.hash === endUrl.hash;
+  if (sameOrigin && samePath && sameSearch && sameHash) return null;
+  return {
+    requestedUrl: requested,
+    redirected: true,
+    notice: `→ Redirected from ${requested} to ${landed}`,
+  };
+}
+
 async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string | null, scoped: string | null = null): Promise<Result> {
   if (options["headers"]) throw new Usage("ardia browse can't scope headers to an origin at launch; run `ardia browse set headers <json>` before `open`");
   takeOpenOptions(ctx, options);
@@ -718,8 +744,15 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
   }
   const title = await pageTitle(page);
   if (replacedFrom !== null) state.noteOpenReplaced(page, replacedFrom[0], replacedFrom[1], title || page.url);
-  const data: Record<string, unknown> = { url: page.url, title, ...(profile ? { profile } : {}) };
+  const redirect = describeRedirect(url, page.url);
+  const data: Record<string, unknown> = {
+    url: page.url,
+    title,
+    ...(profile ? { profile } : {}),
+    ...(redirect ? { requestedUrl: redirect.requestedUrl, redirected: true } : {}),
+  };
   let text = `✓ ${title}\n  ${page.url}${offscreenNote(state)}`;
+  if (redirect) text += `\n${redirect.notice}`;
   if (ctx.options["lean"] && !pageModes(page).lean) {
     const off = leanOffNotice(page);
     data["lean"] = false;

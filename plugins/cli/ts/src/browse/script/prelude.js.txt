@@ -837,12 +837,19 @@
       : () => pBrowse("get", "url").then(data("url"));
     const pApi = {
       here: () => pBrowse("here").then(text),
+      checkLayout: () => pBrowse("check-layout").then((answer) => answer.data),
+      focusTab: () => (target ? pBrowse("tab", "focus", target) : pBrowse("tab", "focus")).then((answer) => answer.data),
       goto: async (url, options) => {
         const opts = plainObject(options) ? options : {};
         const extra = [];
         if (opts.lean === true) extra.push("--lean");
         if (opts.instantMotion === true) extra.push("--instant-motion");
-        return (await pBrowse("open", ...extra, "--", await pAbsolute(url))).data;
+        const answer = await pBrowse("open", ...extra, "--", await pAbsolute(url));
+        if (plainObject(answer.data) && answer.data.redirected === true && answer.data.requestedUrl && tracker) {
+          tracker.redirected = true;
+          tracker.requestedUrl = answer.data.requestedUrl;
+        }
+        return answer.data;
       },
       back: () => pBrowse("back").then(data("url")),
       forward: () => pBrowse("forward").then(data("url")),
@@ -1592,6 +1599,9 @@
       pApi.targetId = tracker.targetId;
       pApi.owned = tracker.owned;
       pApi.close = () => onClose(proxy);
+      Object.defineProperty(pApi, "reused", { get: () => Boolean(tracker.reused), enumerable: true });
+      Object.defineProperty(pApi, "redirected", { get: () => Boolean(tracker.redirected), enumerable: true });
+      Object.defineProperty(pApi, "requestedUrl", { get: () => tracker.requestedUrl ?? null, enumerable: true });
       pApi.toJSON = () => ({ tabId: tracker.tabId, targetId: tracker.targetId, url: tracker.url, owned: tracker.owned });
     }
     Object.defineProperty(pApi, "lastReceipt", { get: () => slot.receipt, enumerable: true });
@@ -1772,6 +1782,7 @@
     const argv = ["tab", "new"];
     if (resolved !== null && !resolved.startsWith("-")) argv.push(resolved);
     if (opts.label) argv.push("--label", String(opts.label));
+    if (opts.profile) argv.push("--profile", String(opts.profile));
     if (opts.background === true) argv.push("--background");
     if (opts.lean === true) argv.push("--lean");
     if (opts.instantMotion === true) argv.push("--instant-motion");
@@ -1781,7 +1792,61 @@
     if (opts.keepBackground === true) req.keepBackground = true;
     const answer = await request("call", req);
     const info = plainObject(answer.data) && opts.label && !answer.data.label ? { ...answer.data, label: String(opts.label) } : answer.data;
-    return makePageHandle(info, true);
+    const handle = makePageHandle(info, true);
+    const tr = pageTrackers.get(handle);
+    if (tr && plainObject(info) && info.redirected === true && info.requestedUrl) {
+      tr.redirected = true;
+      tr.requestedUrl = info.requestedUrl;
+    }
+    return handle;
+  };
+  const sameExactUrl = (a, b) => {
+    if (a === b) return true;
+    try {
+      const ua = new URL(a);
+      const ub = new URL(b);
+      if (ua.origin !== ub.origin) return false;
+      const pa = ua.pathname === "" ? "/" : ua.pathname;
+      const pb = ub.pathname === "" ? "/" : ub.pathname;
+      return pa === pb && ua.search === ub.search && ua.hash === ub.hash;
+    } catch {
+      return false;
+    }
+  };
+  const openOrAttachTab = async (url, options) => {
+    const opts = plainObject(options) ? options : {};
+    const resolved = await absolute(url);
+    const all = await listTabs();
+    const wantedProfile = opts.profile ? String(opts.profile).toLowerCase() : null;
+    const match = all.find((t) => {
+      if (typeof t.url !== "string" || !sameExactUrl(t.url, resolved)) return false;
+      if (wantedProfile && (typeof t.profile !== "string" || t.profile.toLowerCase() !== wantedProfile)) return false;
+      return true;
+    });
+    if (match) {
+      const handle = makePageHandle(match, Boolean(match.openedBySession ?? match.owned));
+      const tr = pageTrackers.get(handle);
+      if (tr) tr.reused = true;
+      return handle;
+    }
+    const handle = await openTab(resolved, opts);
+    const tr = pageTrackers.get(handle);
+    if (tr) tr.reused = false;
+    return handle;
+  };
+  const focusTab = async (target) => {
+    if (target === undefined || target === null) return (await browse("tab", "focus")).data;
+    if (isPageHandle(target)) {
+      const tr = pageTrackers.get(target);
+      const ref = (tr && (tr.targetId || tr.tabId || tr.appTabId)) || "";
+      return (await (ref ? browse("tab", "focus", ref) : browse("tab", "focus"))).data;
+    }
+    const ref = tabIdOf(target);
+    return (await browse("tab", "focus", ref)).data;
+  };
+  const checkLayout = async (target) => {
+    const targetPage = target === undefined || target === null ? page : isPageHandle(target) ? target : await attachTab(target);
+    return await targetPage.checkLayout();
   };
   const OPEN_TABS_CONCURRENCY = 6;
   const openTabsTracked = async (urls, options, openedOut) => {
@@ -2301,6 +2366,9 @@
   define("btoa", (value) => base64("btoa", value));
   define("structuredClone", (value) => structuredCloneValue(value));
   define("openTab", openTab);
+  define("openOrAttachTab", openOrAttachTab);
+  define("focusTab", focusTab);
+  define("checkLayout", checkLayout);
   define("openTabs", openTabs);
   define("withTab", withTab);
   define("withTabs", withTabs);

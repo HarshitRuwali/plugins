@@ -2,7 +2,7 @@
 
 const char *alias_of(const char *cmd) {
   static const char *const MAP[][2] = {
-    {"evaluate", "eval"}, {"exit", "close"}, {"geolocation", "geo"}, {"goto", "open"},
+    {"checklayout", "check-layout"}, {"evaluate", "eval"}, {"exit", "close"}, {"geolocation", "geo"}, {"goto", "open"},
     {"js", "eval"}, {"key", "press"}, {"navigate", "open"}, {"quit", "close"},
     {"refresh", "reload"}, {"scrollinto", "scrollintoview"}, {"shot", "screenshot"},
     {"snap", "snapshot"}, {"visit", "open"},
@@ -14,7 +14,7 @@ const char *alias_of(const char *cmd) {
 }
 
 bool is_mutating(const char *canon) {
-  static const char *const READ_ONLY[] = {"get", "help", "is", "links", "query", "version"};
+  static const char *const READ_ONLY[] = {"check-layout", "get", "help", "is", "links", "query", "version"};
   if (canon == NULL) return true;
   return !str_in(alias_of(canon), READ_ONLY, sizeof(READ_ONLY) / sizeof(READ_ONLY[0]));
 }

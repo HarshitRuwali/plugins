@@ -87,6 +87,7 @@ export const OWNERS: Readonly<Record<string, string>> = {
   form: "D4",
   query: "D4",
   "read-urls": "D4",
+  "check-layout": "D6",
   "fill-otp": "D5",
   "edit-cell": "D5",
 };
