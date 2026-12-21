@@ -47,8 +47,7 @@ export function scopedSeen(target: DataTarget): SeenProbe {
   return () => browserSeen(target, startupGrace());
 }
 
-function ageing(seen: BrowserSeen, watch: StartupWatch): SeenProbe {
-  const at = watch.now();
+function ageing(seen: BrowserSeen, watch: StartupWatch, at: number): SeenProbe {
   return () => (seen.running && seen.uptime !== null ? { running: true, uptime: seen.uptime + (watch.now() - at) / 1000 } : seen);
 }
 
@@ -58,10 +57,11 @@ export async function whileStarting<T>(attempt: (seen: SeenProbe) => Promise<T>,
   } catch (error) {
     if (!mayOpen(error)) throw error;
   }
+  const asked = watch.now();
   const seen = await watch.seen(target, signal);
-  const seenNow = ageing(seen, watch);
+  const seenNow = ageing(seen, watch, asked);
   const grace = startupGrace();
-  const deadline = starting(seen, grace) ? watch.now() + (grace + UPTIME_RESOLUTION - seen.uptime) * 1000 : watch.now();
+  const deadline = starting(seen, grace) ? asked + (grace + UPTIME_RESOLUTION - seen.uptime) * 1000 : watch.now();
   for (;;) {
     try {
       return await attempt(seenNow);

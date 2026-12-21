@@ -185,7 +185,7 @@ export function openFilesOf(pid: number, proc = "/proc"): string[] {
   return readdirSync(folder).flatMap((fd) => {
     try {
       const file = readlinkSync(`${folder}/${fd}`);
-      return [!DATA_DIR_LOCKS.has(basename(file)) || sameFile(`${folder}/${fd}`, file) ? file : `${proc}/${pid}/root${file}`];
+      return [!DATA_DIR_LOCKS.has(basename(file)) || sameFile(`${folder}/${fd}`, file) ? file : `(another mount namespace)${file}`];
     } catch {
       return [];
     }

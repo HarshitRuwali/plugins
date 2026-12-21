@@ -272,8 +272,12 @@ export function readControlFile(file: string, signal: (pid: number, sig: 0) => u
   if (!(pid !== undefined && pid > 1n && pid < 2n ** 31n)) throw new EndpointError(NOT_REACHABLE);
   const state = pidState(Number(pid), signal);
   if (state === "gone") throw new ControlMissing(NOT_REACHABLE);
-  const probed = state === "unsignalable" && probeSocket ? servedSocket(Number(pid), announcePaths(file, LINUX, named)) : undefined;
-  if (probed !== undefined && "problem" in probed) throw new ControlMissing(`${NOT_REACHABLE} (${probed.problem})`);
+  const sockets = announcePaths(file, LINUX, named);
+  const probed = state === "unsignalable" && probeSocket ? servedSocket(Number(pid), sockets) : undefined;
+  if (probed !== undefined && "problem" in probed) {
+    const message = `${NOT_REACHABLE} (${probed.problem})`;
+    throw sockets.every((socket) => socketProblem(socket) === "unsafe") ? new EndpointError(message) : new ControlMissing(message);
+  }
   const record = { file, label, port, browser, token: typeof token === "string" ? token : null, pid, generation: pyInt(control.get("generation")) ?? null };
   return probed === undefined ? record : { ...record, served: probed.served };
 }

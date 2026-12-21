@@ -191,21 +191,32 @@ export function checkSocket(path: string, candidates: readonly string[] = [path]
   if (info.uid !== uid()) throw unreachable(`${name} belongs to another user`);
 }
 
-function connectSocket(path: string, timeout: number, candidates: readonly string[], seen: SeenProbe): Promise<Socket> {
+function connectSocket(path: string, timeout: number, candidates: readonly string[], seen: SeenProbe, stopped: AbortSignal): Promise<Socket> {
   const name = baseName(path);
   return new Promise((resolve, reject) => {
     const socket = createConnection({ path, allowHalfOpen: true });
+    const settle = () => {
+      clearTimeout(timer);
+      stopped.removeEventListener("abort", abandon);
+    };
+    const abandon = () => {
+      settle();
+      socket.destroy();
+      reject(new ControlFailure({ kind: "interrupted" }));
+    };
     const timer = setTimeout(() => {
+      settle();
       socket.destroy();
       reject(unreachable(`${name} didn't accept in ${seconds(timeout)} s`));
     }, timeout * 1000);
+    stopped.addEventListener("abort", abandon, { once: true });
     socket.once("connect", () => {
-      clearTimeout(timer);
+      settle();
       socket.removeAllListeners("error");
       resolve(socket);
     });
     socket.once("error", (error) => {
-      clearTimeout(timer);
+      settle();
       const errno = errnoOf(error);
       socket.destroy();
       if (errno === ECONNREFUSED) reject(new ControlFailure({ kind: "unreachable", message: `${NOT_REACHABLE} (nothing accepts on ${path})`, sent: false, refused: true }));
@@ -417,7 +428,7 @@ export async function withSession<T>(dataDir: string | undefined, work: (session
       async (path, seen) => {
         if (interrupted()) throw new ControlFailure({ kind: "interrupted" });
         checkSocket(path, candidates, seen);
-        return { path, socket: await connectSocket(path, CONNECT_TIMEOUT, candidates, seen) };
+        return { path, socket: await connectSocket(path, CONNECT_TIMEOUT, candidates, seen, signal) };
       },
       socketState,
       watch,

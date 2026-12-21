@@ -181,6 +181,30 @@ test("an Ardia that never opens control ends the readers' wait with the settings
   expect(unsafe.slept).toEqual([]);
 });
 
+test("time the process probe takes counts toward Ardia's age and the deadline", async () => {
+  const watch = watching(true);
+  const slow: StartupWatch = { ...watch, seen: async () => (await watch.sleep(2000), { running: true, uptime: 1 }) };
+  expect(await failing(requireControl(t.data, true, slow))).toContain("Enable Settings › Plugins › Command Line");
+  expect(watch.clock()).toBe(WAITED);
+});
+
+test("a plain file at one socket path doesn't stop the wait for the other path Ardia is about to open", async () => {
+  const blocked = path.join(t.root, "ArdiaControl.sock");
+  const opening = path.join(t.data, "ArdiaControl.sock");
+  writeFileSync(blocked, "");
+  let fake: FakeArdia | undefined;
+  const watch = watching(true, async (count) => {
+    if (count === 2) fake = await new FakeArdia(opening).start();
+  });
+  try {
+    const connection = await stream([blocked, opening], watch);
+    expect([connection.path, watch.slept.length]).toEqual([opening, 2]);
+    connection.close();
+  } finally {
+    await fake?.stop();
+  }
+});
+
 test("stopping hooks ends their startup wait", async () => {
   const controller = new AbortController();
   const watch = watching(true, (count) => {
@@ -284,7 +308,11 @@ test.skipIf(NOT_LINUX)("a lock whose path names another file here belongs to ano
   symlinkSync(path.join(t.root, "absent", "ardia.lock"), path.join(fds, "4"));
   symlinkSync("/dev/null", path.join(fds, "5"));
   const proc = path.join(t.root, "proc");
-  expect(openFilesOf(7, proc).sort()).toEqual([lock, "/dev/null", `${proc}/7/root${t.root}/absent/ardia.lock`].sort());
+  expect(openFilesOf(7, proc).sort()).toEqual([lock, "/dev/null", `(another mount namespace)${t.root}/absent/ardia.lock`].sort());
+  const other = linuxLaunch("/usr/lib/ardia/ardia --no-sandbox\0", "", () => [`(another mount namespace)${lock}`]);
+  expect(other?.lockedDirs?.length).toBe(1);
+  expect(servesDataDir(other, { root: t.data, isDefault: false })).toBe(false);
+  expect(servesDataDir(other, { root: t.data, isDefault: true })).toBe(false);
 });
 
 test("the browse daemon's check for a gone Ardia never looks at processes", async () => {
@@ -328,6 +356,10 @@ test("a control file whose pid now belongs to someone else counts as not open ye
     throw Object.assign(new Error("EPERM"), { code: "EPERM", errno: -1 });
   };
   await expect(fromControl(controlFilePath(t.data, undefined, true), null, undefined, denied, t.data)).rejects.toBeInstanceOf(ControlMissing);
+  writeFileSync(path.join(t.data, "ArdiaControl.sock"), "");
+  const blocked = await fromControl(controlFilePath(t.data, undefined, true), null, undefined, denied, t.data).catch((error: unknown) => error);
+  expect(messageOf(blocked)).toContain("isn't a socket");
+  expect(blocked).not.toBeInstanceOf(ControlMissing);
 });
 
 test("a launch and a command that name one folder through a symlink match", () => {
