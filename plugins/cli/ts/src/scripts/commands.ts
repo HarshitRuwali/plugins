@@ -22,7 +22,7 @@ export const UNKNOWN_EXIT = 3;
 const EEXIST = 17;
 const NEW_MATCH = "https://example.com/*";
 
-export type Ending = { status: number; exitFlushFails?: boolean; errorCode?: string };
+export type Ending = { status: number; exitFlushFails?: boolean };
 
 function newTemplate(name: string, patterns: string[]): string {
   const matches = patterns.map((pattern) => `// @match       ${pattern}\n`).join("");
@@ -103,7 +103,7 @@ export async function runChange(args: ScriptsArgs, out: Say): Promise<Ending> {
     if (error instanceof ControlFailure && error.failure.kind === "interrupted") throw new Interrupted();
     if (!(error instanceof EndpointError)) throw error;
     out.complain(`ardia: ${error.message}`);
-    return { status: 2, errorCode: "unreachable" };
+    return { status: 2 };
   }
   const store = new Store(root);
   let generation: bigint;

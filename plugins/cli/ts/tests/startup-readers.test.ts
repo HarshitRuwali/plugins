@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import "./libc-loaded.ts";
-import { answerSoon, type Ask, browserProcesses, browserSeenSoon, childProcess, exactLaunch, type Launch, linuxLaunch, servesDataDir } from "../src/browser-process.ts";
-import { ControlMissing, fromControl, resolve } from "../src/browse/endpoint.ts";
+import { answerSoon, type Ask, browserProcesses, browserSeenSoon, childProcess, exactLaunch, type Launch, linuxLaunch, openFilesOf, servesDataDir } from "../src/browser-process.ts";
+import { ControlMissing, fromControl, resolve, resolveInstance } from "../src/browse/endpoint.ts";
 import { ControlFailure, dataTarget, installedDataDir, socketFiles, withSession } from "../src/control.ts";
 import { requireControl } from "../src/control-file.ts";
+import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
 import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
+import { ControlRefused } from "../src/browse/state/apptabs.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
-import { retitledArdia } from "./young-ardia.ts";
+import { ardiaBinary, retitledArdia } from "./young-ardia.ts";
 
 const NOT_LINUX = process.platform !== "linux";
 const SAVED = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ARDIA_CONFIG_HOME", "ARDIA_DATA_DIR", "ARDIA_HOST"] as const;
@@ -61,7 +64,8 @@ function folder(dir: string): string {
 }
 
 function controlFile(dir: string, pid = process.pid): void {
-  const file = path.join(dir, "ArdiaControl.json");
+  const file = controlFilePath(dir, undefined, true);
+  folder(path.dirname(file));
   writeFileSync(`${file}.new`, JSON.stringify({ port: 9, browser: "/devtools/browser/x", token: "t".repeat(32), pid }), { mode: 0o600 });
   renameSync(`${file}.new`, file);
 }
@@ -172,7 +176,7 @@ test("an Ardia that never opens control ends the readers' wait with the settings
   expect(hooking.clock()).toBe(WAITED);
   const unsafe = watching(true);
   controlFile(t.data);
-  chmodSync(path.join(t.data, "ArdiaControl.json"), 0o644);
+  chmodSync(controlFilePath(t.data, undefined, true), 0o644);
   expect(await failing(requireControl(t.data, true, unsafe))).toContain("must be mode 0600");
   expect(unsafe.slept).toEqual([]);
 });
@@ -222,6 +226,8 @@ test("a Linux Ardia whose title replaced its arguments and environment is known 
   const renderer = linuxLaunch("/usr/lib/ardia/ardia --type=renderer --lang=en-US\0", blank, () => []);
   expect(childProcess(renderer as Launch)).toBe(true);
   expect(childProcess(held("/tmp/my data/ardia.lock"))).toBe(false);
+  const spilled = linuxLaunch("/usr/lib/ardia/ardia --no-sandbox --password-store=ba", "sic\0", () => ["/tmp/my data/ardia.lock"]);
+  expect(servesDataDir(spilled, scratchDir)).toBe(true);
 });
 
 test.skipIf(NOT_LINUX)("the probe waits the moment between a new title and the first lock", async () => {
@@ -237,6 +243,56 @@ test.skipIf(NOT_LINUX)("the probe waits the moment between a new title and the f
   }
 });
 
+const uptimeSeen = async (root: string | undefined) => {
+  const seen = await browserSeenSoon(root === undefined ? dataTarget() : { root, isDefault: false }, STARTUP_GRACE);
+  return seen.running && seen.uptime !== null && seen.uptime < STARTUP_GRACE;
+};
+
+test.skipIf(NOT_LINUX)("an Ardia that exits while the probe looks at it is not starting", async () => {
+  const browser = await retitledArdia(t.root, null, 200);
+  try {
+    expect(await uptimeSeen(undefined)).toBe(false);
+  } finally {
+    browser.kill();
+  }
+});
+
+test.skipIf(NOT_LINUX)("an exited Ardia its parent hasn't reaped yet is not starting", async () => {
+  const parent = spawn("/bin/sh", ["-c", 'env -i "$0" -e "setTimeout(() => {}, 200)" & exec sleep 30', ardiaBinary(t.root)], { stdio: "ignore" });
+  try {
+    await new Promise((settle) => setTimeout(settle, 60));
+    expect(await uptimeSeen(undefined)).toBe(false);
+  } finally {
+    parent.kill();
+  }
+});
+
+test.skipIf(NOT_LINUX)("an Ardia that opens no lock in time is judged by its title", async () => {
+  const browser = await retitledArdia(t.root, path.join(t.data, "ardia.lock"), 60000, [`--data-dir=${t.data}`]);
+  try {
+    expect(await Promise.all([uptimeSeen(t.data), uptimeSeen(undefined), uptimeSeen(t.root)])).toEqual([true, false, false]);
+  } finally {
+    browser.kill();
+  }
+});
+
+test.skipIf(NOT_LINUX)("a lock whose path names another file here belongs to another mount namespace", () => {
+  const fds = folder(path.join(t.root, "proc", "7", "fd"));
+  const lock = path.join(t.data, "ardia.lock");
+  writeFileSync(lock, "");
+  symlinkSync(lock, path.join(fds, "3"));
+  symlinkSync(path.join(t.root, "absent", "ardia.lock"), path.join(fds, "4"));
+  symlinkSync("/dev/null", path.join(fds, "5"));
+  const proc = path.join(t.root, "proc");
+  expect(openFilesOf(7, proc).sort()).toEqual([lock, "/dev/null", `${proc}/7/root${t.root}/absent/ardia.lock`].sort());
+});
+
+test("the browse daemon's check for a gone Ardia never looks at processes", async () => {
+  const failure = await resolveInstance({ data_dir: t.data }).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ControlMissing);
+  expect(messageOf(failure)).toMatch(/^Ardia isn't running/);
+});
+
 test.skipIf(NOT_LINUX)("a command with no data dir knows a browser launched on either installed folder", () => {
   const gpui = path.join(t.root, ".local/share/ardia-gpui");
   const launch = (dir: string) => exactLaunch(`/usr/lib/ardia/ardia\0--data-dir=${dir}\0`, "");
@@ -246,7 +302,8 @@ test.skipIf(NOT_LINUX)("a command with no data dir knows a browser launched on e
 });
 
 test("ardia browse retries a refusing socket whose control file holds no token", async () => {
-  const file = path.join(t.data, "ArdiaControl.json");
+  const file = controlFilePath(t.data, undefined, true);
+  folder(path.dirname(file));
   writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", pid: process.pid }), { mode: 0o600 });
   await refusingSocket(path.join(t.data, "ArdiaControl.sock"));
   const watch = watching(true);
@@ -256,12 +313,21 @@ test("ardia browse retries a refusing socket whose control file holds no token",
   expect(watch.clock()).toBe(WAITED);
 });
 
+test("ardia browse waits for Ardia's DevTools connection when only the socket is up", async () => {
+  controlFile(t.data);
+  const refusing = (message: string) => fromControl(controlFilePath(t.data, undefined, true), null, () => Promise.reject(new ControlRefused("failed", message)), undefined, t.data).catch((error: unknown) => error);
+  const notUp = await refusing("The DevTools token connection isn't running.");
+  expect(notUp).toBeInstanceOf(ControlMissing);
+  expect(messageOf(notUp)).toContain("The DevTools token connection isn't running.");
+  expect(await refusing("Control is off.")).not.toBeInstanceOf(ControlMissing);
+});
+
 test("a control file whose pid now belongs to someone else counts as not open yet", async () => {
   controlFile(t.data);
   const denied = () => {
     throw Object.assign(new Error("EPERM"), { code: "EPERM", errno: -1 });
   };
-  await expect(fromControl(path.join(t.data, "ArdiaControl.json"), null, undefined, denied, t.data)).rejects.toBeInstanceOf(ControlMissing);
+  await expect(fromControl(controlFilePath(t.data, undefined, true), null, undefined, denied, t.data)).rejects.toBeInstanceOf(ControlMissing);
 });
 
 test("a launch and a command that name one folder through a symlink match", () => {

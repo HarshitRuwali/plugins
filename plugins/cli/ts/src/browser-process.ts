@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { purePath, realpath, uid } from "./paths.ts";
 
@@ -95,8 +95,8 @@ const DATA_DIR_LOCKS = new Set(["ardia-engine.lock", "ardia-profile.lock", "ardi
 
 export function linuxLaunch(cmdline: string, environ: string, openFiles: () => readonly string[]): ExactLaunch | undefined {
   const launch = exactLaunch(cmdline, environ);
-  const titleReplacedBoth = launch.env.length === 0;
-  if (!titleReplacedBoth || childProcess(launch)) return launch;
+  const titleReplacedThem = launch.env.length === 0 || (launch.args.length === 1 && / --/u.test(launch.args[0] as string));
+  if (!titleReplacedThem || childProcess(launch)) return launch;
   const lockedDirs = openFiles().filter((file) => DATA_DIR_LOCKS.has(basename(file))).map((file) => dirname(file));
   return lockedDirs.length === 0 ? undefined : { ...launch, lockedDirs };
 }
@@ -171,11 +171,21 @@ export function answerSoon({ command, args, timeout }: Ask, signal?: AbortSignal
   });
 }
 
-function openFilesOf(pid: number): string[] {
-  const folder = `/proc/${pid}/fd`;
+function sameFile(first: string, second: string): boolean {
+  try {
+    const [a, b] = [statSync(first), statSync(second)];
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
+
+export function openFilesOf(pid: number, proc = "/proc"): string[] {
+  const folder = `${proc}/${pid}/fd`;
   return readdirSync(folder).flatMap((fd) => {
     try {
-      return [readlinkSync(`${folder}/${fd}`)];
+      const file = readlinkSync(`${folder}/${fd}`);
+      return [!DATA_DIR_LOCKS.has(basename(file)) || sameFile(`${folder}/${fd}`, file) ? file : `${proc}/${pid}/root${file}`];
     } catch {
       return [];
     }
@@ -185,18 +195,21 @@ function openFilesOf(pid: number): string[] {
 const LOCK_TRIES = 10;
 const LOCK_PAUSE: Ask = { command: "/bin/sleep", args: ["0.05"], timeout: 500 };
 
-function* launchLine(ardia: ArdiaProcess, platform: NodeJS.Platform): Asking<Launch | null> {
+function* launchLine(ardia: ArdiaProcess, platform: NodeJS.Platform): Asking<Launch | null | "exited"> {
   if (ardia.launch !== undefined) return ardia.launch;
   if (platform !== "linux") return (yield { command: "/bin/ps", args: ["-E", "-ww", "-o", "command=", "-p", String(ardia.pid)], timeout: 500 })?.trim() ?? null;
   for (let tries = 1; ; tries += 1) {
+    let title: string;
     try {
       const read = (part: string) => readFileSync(`/proc/${ardia.pid}/${part}`, "utf8");
-      const launch = linuxLaunch(read("cmdline"), read("environ"), () => openFilesOf(ardia.pid));
+      const cmdline = read("cmdline");
+      const launch = linuxLaunch(cmdline, read("environ"), () => openFilesOf(ardia.pid));
       if (launch !== undefined) return launch;
-    } catch {
-      return null;
+      title = exactLaunch(cmdline, "").args.join(" ");
+    } catch (error) {
+      return ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "") ? "exited" : null;
     }
-    if (tries === LOCK_TRIES) return null;
+    if (tries === LOCK_TRIES) return title;
     yield LOCK_PAUSE;
   }
 }
@@ -217,8 +230,16 @@ function* looking(target: DataTarget | undefined, youngerThan: number, platform:
     if (found.length === 0) return { running: true, uptime: null };
   }
   const launches = new Map<number, Launch | null>();
-  for (const ardia of found) if (ardia.uptime !== null && ardia.uptime < youngerThan) launches.set(ardia.pid, yield* launchLine(ardia, platform));
-  return seenFor(found, target, youngerThan, (ardia) => launches.get(ardia.pid) ?? null);
+  const alive: ArdiaProcess[] = [];
+  for (const ardia of found) {
+    if (ardia.uptime !== null && ardia.uptime < youngerThan) {
+      const launch = yield* launchLine(ardia, platform);
+      if (launch === "exited") continue;
+      launches.set(ardia.pid, launch);
+    }
+    alive.push(ardia);
+  }
+  return seenFor(alive, target, youngerThan, (ardia) => launches.get(ardia.pid) ?? null);
 }
 
 export function browserSeen(target?: DataTarget, youngerThan = Number.POSITIVE_INFINITY): BrowserSeen {

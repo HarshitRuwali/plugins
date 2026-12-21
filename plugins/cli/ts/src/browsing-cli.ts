@@ -64,7 +64,7 @@ export async function runBrowsing(args: BrowsingArgs): Promise<Said> {
     }
   } catch (error) {
     if (error instanceof ControlFailure && error.failure.kind === "interrupted") return { status: 130, out: [], err: [`ardia ${args.command}: interrupted`] };
-    if (error instanceof NotRunning) return { status: 2, out: [], err: [`ardia: ${error.message}`], errorCode: "unreachable" };
+    if (error instanceof NotRunning) return { status: 2, out: [], err: [`ardia: ${error.message}`] };
     if (error instanceof BrowsingDataError) return { status: 1, out: [], err: [`ardia ${args.command}: ${error.message}`] };
     throw error;
   }

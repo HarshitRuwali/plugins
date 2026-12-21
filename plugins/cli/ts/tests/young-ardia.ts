@@ -3,7 +3,7 @@ import { chmodSync, constants, copyFileSync, mkdirSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
 
-function ardiaBinary(root: string): string {
+export function ardiaBinary(root: string): string {
   const binary = process.platform === "darwin" ? path.join(root, "Ardia.app", "Contents", "MacOS", "Ardia") : path.join(root, "lib", "ardia", "ardia");
   mkdirSync(path.dirname(binary), { recursive: true });
   copyFileSync(process.execPath, binary, constants.COPYFILE_FICLONE);
@@ -11,9 +11,10 @@ function ardiaBinary(root: string): string {
   return binary;
 }
 
-export async function retitledArdia(root: string, lock: string, lockAfterMs: number): Promise<ChildProcess> {
-  const script = `setTimeout(() => require("node:fs").openSync(${JSON.stringify(lock)}, "w"), ${lockAfterMs}); setTimeout(() => {}, 60000)`;
-  const browser = spawn(ardiaBinary(root), ["-e", script], { stdio: "ignore", env: {} });
+export async function retitledArdia(root: string, lock: string | null, lockAfterMs: number, args: readonly string[] = []): Promise<ChildProcess> {
+  const act = lock === null ? "process.exit(0)" : `require("node:fs").openSync(${JSON.stringify(lock)}, "w")`;
+  const script = `setTimeout(() => ${act}, ${lockAfterMs}); setTimeout(() => {}, 60000)`;
+  const browser = spawn(ardiaBinary(root), ["-e", script, "--", ...args], { stdio: "ignore", env: {} });
   await once(browser, "spawn");
   return browser;
 }
