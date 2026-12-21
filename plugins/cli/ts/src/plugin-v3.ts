@@ -1,8 +1,20 @@
-import { LIMITS, NAME, UNSAFE_TEXT, VERSION } from "./app-manifest/pluginChecks.ts";
 import type { JsonObject, Value } from "./json.ts";
 import { defaultReservations, officialFlagProblems, type PluginReservations } from "./plugin-reservations.ts";
 import { isDict, isList } from "./util/values.ts";
 
+const LIMITS = {
+  example: 120,
+  telemetryItems: 16,
+  telemetryItem: 800,
+  argBytes: 1024,
+  programs: 4,
+  afterUpdate: [4, 8],
+  themes: 8,
+  allowedHosts: 32,
+} as const;
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(-[0-9A-Za-z.-]{1,40})?$/;
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const ID_V3 = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const ENTRY_EXTS = new Set(["ts", "tsx", "js", "jsx", "mjs"]);
 const KNOWN_TOP = new Set([

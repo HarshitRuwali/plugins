@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import "./libc-loaded.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -155,7 +155,9 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
                   ? { id: req.id, error: { code: "refused", message: "plugin refused" } }
                   : req.method === "drop.after.send"
                     ? null
-                    : { id: req.id, result: [{ id: "tab-remote-1", title: "Remote Page" }] };
+                    : req.method.startsWith("plugins")
+                      ? { id: req.id, error: { code: "unknown_method", message: `There's no method ${req.method}.` } }
+                      : { id: req.id, result: [{ id: "tab-remote-1", title: "Remote Page" }] };
             if (replyObj === null) {
               ws.close();
               return;
@@ -216,6 +218,26 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
       if (dropErr?.failure.kind === "unreachable") {
         expect(dropErr.failure.sent).toBe(true);
       }
+
+      const data = path.join(dir, "local-data");
+      const local = path.join(data, "config", "plugins", "tool");
+      mkdirSync(local, { recursive: true });
+      writeFileSync(path.join(local, "plugin.json"), JSON.stringify({ manifest: 2, name: "tool" }));
+      const refused: [string, string, string?][] = [
+        ["list", "see that Ardia's Settings › Plugins; it doesn't list its plugins to the ardia command"],
+        ["enable", "turn tool on in that Ardia's Settings › Plugins; it doesn't take that from the ardia command"],
+        ["disable", "turn elsewhere off in that Ardia's Settings › Plugins; it doesn't take that from the ardia command", "elsewhere"],
+        ["remove", "that Ardia doesn't take it from the ardia command; remove tool on its own machine"],
+      ];
+      for (const [verb, message, name = "tool"] of refused) {
+        const said: string[] = [];
+        const io = new Io(false, ["plugins", verb]);
+        io.say = (line: string) => void said.push(line);
+        io.complain = (line: string) => void said.push(line);
+        expect(await runPlugins(verb, { data_dir: data, name }, io)).toBe(1);
+        expect(said).toEqual([`ardia plugins ${verb}: ${message}`]);
+      }
+      expect(existsSync(local)).toBe(true);
 
       expect(seenCiphertexts.length).toBeGreaterThanOrEqual(8);
       expect(seenCiphertexts.join("|")).not.toContain("tabs.list");

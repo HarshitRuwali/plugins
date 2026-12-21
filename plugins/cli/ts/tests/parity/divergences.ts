@@ -7,6 +7,7 @@ import { SKILL_FILES } from "../../src/skill-files.ts";
 import type { Body, Comparable } from "./compare.ts";
 import type { Case } from "./cases.ts";
 import { isObject, type Py, type PyObject } from "./pyjson.ts";
+import { pluginsHelpAtCapture } from "../plugins-help.ts";
 import { stripEnvelopeRemedies } from "../remedy-strip.ts";
 import { codePointCount } from "../../src/util/codepoints.ts";
 
@@ -27,6 +28,7 @@ export const RULES: Record<string, string> = {
     "the shipped skill's generated parts changed (the command index in SKILL.md, the error code table in references/troubleshooting.md, the raw CDP part of references/automation.md, the new references/commands.md and the marker's content hash): the current text reads as the captured one (fixtures/frozen), commands.md and the marker's `hash` are dropped, and `output_chars` moves by the difference",
   "help-text": "the top-level help (fixtures/frozen/root-help.json), the browse overview, and the command help entries that changed read as the captured ones (fixtures/frozen/browse-help.json), with `output_chars` moved by the difference",
   "linux-gpui": "Linux now reads nested Chromium profiles. Check their complete captured profile outcomes with the Linux control diagnostic for invalid control files.",
+  "plugins-help": "`ardia plugins --help` says what current Ardia takes; its changed lines read as the captured ones",
   "manifest-v3": "manifest 3 is now validated rather than refused as needing a newer Ardia (src/plugin-v3.ts)",
   "stale-schema-ceiling":
     "a plugin.schema.json an older Ardia wrote can't state a manifest ceiling under 3 for a manifest of 3 or more, since this CLI checks manifest 3 itself, so a manifest 9 refusal says Ardia reads up to 3 where the capture said 1 (src/plugin-rules.ts)",
@@ -134,6 +136,7 @@ function swapped(text: string): string {
   out = out.split(SKILLS_TARGET_HELP_80_NOW).join(SKILLS_TARGET_HELP_80_THEN);
   out = out.split(SKILLS_TARGET_HELP_100_NOW).join(SKILLS_TARGET_HELP_100_THEN);
   out = out.split(SKILLS_TARGET_CHOICES_NOW).join(SKILLS_TARGET_CHOICES_THEN);
+  out = pluginsHelpAtCapture(out);
   for (const swap of frozenSwaps()) if (out.includes(swap.now)) out = out.split(swap.now).join(swap.then);
   return out;
 }

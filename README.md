@@ -17,13 +17,13 @@ Install the `ardia` command: in Ardia, open **Settings**, search for **command l
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mantrakp04/ardia-plugins/main/install.sh | sh -s -- compact-command-bar
+curl -fsSL https://raw.githubusercontent.com/ardia-browser/plugins/main/install.sh | sh -s -- compact-command-bar
 ```
 
 Remove it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mantrakp04/ardia-plugins/main/install.sh | sh -s -- --remove compact-command-bar
+curl -fsSL https://raw.githubusercontent.com/ardia-browser/plugins/main/install.sh | sh -s -- --remove compact-command-bar
 ```
 
 List the plugins with `--list`.
@@ -63,6 +63,8 @@ Add `plugins/<name>/plugin.json`, with `name` made of lowercase letters, digits 
 }
 ```
 
+- `install.sh` writes these settings; nothing runs in Ardia. `ardia plugins install` refuses such a file, because Ardia only
+  runs manifest 3 plugins.
 - `settings` are written with `ardia config set`, so only settings that `config.json` accepts work. `ardia config list` shows
   them all.
 - `reset` is what `--remove` writes back.

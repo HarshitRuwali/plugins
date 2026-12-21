@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO_RAW="https://raw.githubusercontent.com/mantrakp04/ardia-plugins/main"
+REPO_RAW="https://raw.githubusercontent.com/ardia-browser/plugins/main"
 SOURCE="${ARDIA_PLUGINS_SOURCE:-$REPO_RAW}"
 PLUGINS="compact-command-bar"
 

@@ -169,8 +169,10 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
 - `ardia hooks run|install|uninstall|list` runs the hooks in `hooks.json`, at login through a LaunchAgent on macOS
   or a systemd user service on Linux (see Linux below and `docs/automation.md`).
 - `ardia plugins list|install|check|remove|enable|disable|call|path` installs and manages plugins in the config
-  folder's `plugins/`; `enable`, `disable` and `call` need Ardia running with control on, and `enable` only opens the
-  consent sheet in Ardia (see `docs/plugins.md`).
+  folder's `plugins/`. Ardia runs only manifest 3 plugins, so `check` and `install` refuse any other, and `list` marks an
+  installed one `not loaded by Ardia`. Current Ardia has no plugin methods on its control socket: `list` reads the
+  folder, `enable` and `disable` point to Settings › Plugins and `call` says it can't (all exit 1), and `remove` deletes
+  the plugin's folder. An older Ardia that has those methods still answers them.
 - `ardia feedback --title TITLE [--kind bug|slow|idea|other] [--attach FILE]… [--command CMD] [--data-dir DIR] TEXT|-`
   reports a problem or an idea to the developer (see Feedback and the star nudge). Exit 0 sent (or the same report
   already went out today), 1 not sent and kept on the Mac (the line says why), 2 a missing or bad title, description
@@ -3165,7 +3167,7 @@ CI (`.github/workflows/cli.yml`) runs on every pull request, where `route` skips
 ### Parity
 
 The parity cases pin the command's observable behaviour to what the Python CLI did, call for call. A case
-(`ts/tests/parity/cases/*.json` and `cases/seeded/*.jsonl`, one row each; 1,872 in all) gives argv, stdin,
+(`ts/tests/parity/cases/*.json` and `cases/seeded/*.jsonl`, one row each) gives argv, stdin,
 environment, the starting files, the control socket's replies (or no socket), consent and helper stubs, plus
 `expected`, the Python CLI's captured outcome, and `expected_linux` where Linux's differs. `ts/tests/parity/capture.json`
 names the commit the outcomes were captured at (on macOS and Linux, CPython 3.13.16) and the cases whose Linux outcome
@@ -3178,7 +3180,8 @@ program printed and sent before comparing (the frozen outcomes are never edited)
 tag, the `remedy:` lines, a `--json` failure's `remedy` key and the `remedy_shown` and `did_you_mean` flags;
 `skill-docs` reads the shipped skill's current `SKILL.md` and `references/troubleshooting.md` as their captured
 text (`ts/tests/parity/fixtures/frozen`), drops `references/commands.md` and the marker's `hash`, and moves
-`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries.
+`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries, and
+`plugins-help` for `ardia plugins --help`.
 The `linux-gpui` rule covers `pinned`, `history` and `scripts uninstall` cases with a nested
 `Chromium/ArdiaControl.json` and no flat control file. When the captured Linux CLI missed that file and
 reported Ardia offline, the runner checks the complete outcome recorded for the nested profile on macOS,
@@ -3866,16 +3869,10 @@ the `js/*` recordings:
   unsupported argument syntax, or non-UTF-8 environment paths/locale each fail directly with a descriptive error message, exit status,
   and an existing telemetry `error_code` (`invalid_value`, `file_error`, `internal_error`, `usage_error`, or `interrupted`). Under
   `ARDIA_BROWSE_FOR_PLUGIN`, non-UTF-8 paths/environment/locale are refused with `plugin_refused`.
-- `plugins check` (and `plugins install`) on a manifest 2 runs Ardia's own manifest checker, vendored from ardia main's
-  `apps/browser/src/lib` into `ts/src/app-manifest` with `.ts` on its relative imports, a few helpers exported for the
-  CLI (and `networkLabel`), and `packages/core/src/idn.ts` beside it for `urlParts.ts`'s `@ardia/core` import; it reads
-  `permissions.state` (state events and tab intents) and the `siteSwitches` and `pageBar` contributions as the app does,
-  after the schema, plus the manifest-only app rules driven by the
-  schema's `x-ardia-rules` (approved settings, hooks that need tabs) and `contributes.settings.defaults` against
-  config.schema.json. Python checks a manifest 2 only against the schema and two rules (main or sidecar, not both;
-  activationEvents only go with a main), so it can call ok a manifest Ardia refuses. Neither side checks what depends on
-  the running app: built-in-only keys (`alwaysOn`, `official`, `autoInstall`, `afterUpdate`), the app version and the
-  app's current settings.
+- `plugins check` and `plugins install` refuse every manifest but 3 before any other check (`ts/src/plugin-rules.ts`),
+  where Python checked manifest 1 and 2 against `plugin.schema.json`. The parity cases that pinned those checks went with
+  the checker; `ts/tests/plugins-manifest-3-only.test.ts` covers what `plugins` does now. Manifest 3 is checked by
+  `ts/src/plugin-v3.ts`; only the reserved plugin and program names still come from the schema's `x-ardia-rules`.
 - `plugins install` copies a plugin folder by descriptor: each folder and file is opened without following
   links, and a link, FIFO, socket or device met during the copy fails the install with the same message Python gives for
   a link found beforehand (or `isn't a regular file or folder` for the others), with the size cap counted as it copies.

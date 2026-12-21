@@ -174,39 +174,19 @@ describe("Python hand-back removal", () => {
     expectCliError(() => validate([], loadJson('{"type": "array", "minItems": true}')), /schema item count must be a whole number/i, "invalid_value");
   });
 
-  test("plugin-rules throws CliError on malformed schema sections and unhashable names", () => {
+  test("plugin-rules throws CliError on malformed schema sections", () => {
     const box = makeBox();
     const schemaDir = path.join(box.data, "config-schema");
     fs.mkdirSync(schemaDir, { recursive: true });
-    fs.writeFileSync(path.join(schemaDir, "config.schema.json"), JSON.stringify({ properties: "not-an-object" }));
-    expectCliError(
-      () => manifestProblems({ data_dir: box.data }, loadJson('{"manifest": 1, "name": "demo"}') as JsonObject),
-      /plugin schema section must be a JSON object/i,
-      "invalid_value",
-    );
-    fs.unlinkSync(path.join(schemaDir, "config.schema.json"));
-    fs.writeFileSync(
-      path.join(schemaDir, "plugin.schema.json"),
-      JSON.stringify({ type: "object", "x-ardia-rules": { approvedSettings: "not-a-list" } }),
-    );
-    expectCliError(
-      () => manifestProblems({ data_dir: box.data }, loadJson('{"manifest": 1, "name": "demo"}') as JsonObject),
-      /plugin schema rules entry must be a list/i,
-      "invalid_value",
-    );
-    fs.writeFileSync(
-      path.join(schemaDir, "plugin.schema.json"),
-      JSON.stringify({ type: "object" }),
-    );
-    expectCliError(
-      () =>
-        manifestProblems(
-          { data_dir: box.data },
-          loadJson('{"manifest": 1, "name": "demo", "tools": [{"name": ["bad"]}]}') as JsonObject,
-        ),
-      /manifest entry name must be a string/i,
-      "invalid_value",
-    );
+    const demo = loadJson('{"manifest": 3, "id": "demo", "name": "Demo", "main": "main.js"}') as JsonObject;
+    const cases: [unknown, RegExp][] = [
+      ["not-an-object", /plugin schema section must be a JSON object/i],
+      [{ officialPlugins: "not-a-list" }, /plugin schema rules entry must be a list/i],
+    ];
+    for (const [rules, message] of cases) {
+      fs.writeFileSync(path.join(schemaDir, "plugin.schema.json"), JSON.stringify({ type: "object", "x-ardia-rules": rules }));
+      expectCliError(() => manifestProblems({ data_dir: box.data }, demo), message, "invalid_value");
+    }
   });
 
   test("plist dumpsXml throws PlistError on control characters or unsupported values", () => {

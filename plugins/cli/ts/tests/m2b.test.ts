@@ -50,14 +50,6 @@ test("pyregex: unsupported syntax throws PatternError", () => {
     assert.throws(() => translatePattern("(?P<x>a)", true), PatternError);
 });
 
-test("uniqueItems: every manifest the app refuses for a repeated field is refused", () => {
-  const schema = loadJson(fs.readFileSync(path.join(HERE, "..", "assets", "plugin.schema.json"), "utf8"));
-  const cases = loadJson(fs.readFileSync(path.join(HERE, "fixtures", "plugins", "rejected-manifests.json"), "utf8")) as Value[];
-  const twice = cases.find((row) => (row as Map<string, Value>).get("why") === "a password manager naming a field twice") as Map<string, Value>;
-  const messages = validate(twice.get("manifest") as Value, schema).map((problem) => problem.message);
-  assert.ok(messages.includes("passwordManager.fields has login twice"));
-});
-
 test("uniqueItems: a list naming a value twice is refused once per value, at its second appearance", () => {
   const schema = loadJson('{"type": "object", "properties": {"fields": {"type": "array", "uniqueItems": true}}}');
   const messages = validate(loadJson('{"fields": ["login", "code", "login", 1, 1.0, "login"]}'), schema).map((problem) => problem.message);
