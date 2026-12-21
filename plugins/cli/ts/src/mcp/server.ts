@@ -39,6 +39,11 @@ import {
   MAX_INLINE_IMAGE_BYTES,
   parseActiveTab,
   parseTabs,
+  PROFILES_TOOL,
+  READ_ONLY_INSTRUCTIONS,
+  READ_ONLY_TOOLS,
+  READ_TOOL,
+  readCall,
   REPL_TOOL,
   replArgv,
   replCall,
@@ -71,7 +76,17 @@ const TRANSPORT_ERRORS = new Set([
   "daemon_answer_timed_out",
 ]);
 
-export type ServerOptions = { daemon: Daemon; version: string; log?: (line: string) => void };
+export const DEFAULT_REPL_IDLE_TIMEOUT_MS = 1_800_000;
+
+export type ServerOptions = {
+  daemon: Daemon;
+  version: string;
+  readOnly?: boolean;
+  replIdleTimeoutMs?: number;
+  now?: () => number;
+  onCaller?: (next: { agent?: string | undefined; title?: string | undefined }) => void;
+  log?: (line: string) => void;
+};
 
 type TabProbe = { active: TabInfo | null; tabs: TabInfo[] } | null;
 
@@ -146,6 +161,8 @@ function retargeted(request: DaemonRequest, command: string, tabId: string | nul
 export class McpServer {
   readonly daemon: Daemon;
   readonly version: string;
+  readonly readOnly: boolean;
+  readonly replIdleTimeoutMs: number;
   protocolVersion: string = DEFAULT_PROTOCOL;
   initialized = false;
   replSupported = true;
@@ -153,12 +170,21 @@ export class McpServer {
   private seenTab: string | undefined;
   private autoPicked: string | null = null;
   private pickGeneration = 0;
+  private activeProfile: string | undefined;
+  private activeContainer: string | undefined;
+  private lastReplAt: number | null = null;
+  private readonly now: () => number;
+  private readonly onCaller: (next: { agent?: string | undefined; title?: string | undefined }) => void;
   private readonly inFlight = new Map<string, AbortController>();
   private readonly log: (line: string) => void;
 
   constructor(options: ServerOptions) {
     this.daemon = options.daemon;
     this.version = options.version;
+    this.readOnly = options.readOnly === true;
+    this.replIdleTimeoutMs = options.replIdleTimeoutMs ?? DEFAULT_REPL_IDLE_TIMEOUT_MS;
+    this.now = options.now ?? Date.now;
+    this.onCaller = options.onCaller ?? (() => undefined);
     this.log = options.log ?? (() => undefined);
   }
 
@@ -213,7 +239,7 @@ export class McpServer {
       case "ping":
         return {};
       case "tools/list":
-        return { tools: TOOLS };
+        return { tools: this.readOnly ? READ_ONLY_TOOLS : TOOLS };
       case "tools/call":
         return this.callTool(given, signal);
       case "resources/list":
@@ -236,7 +262,7 @@ export class McpServer {
       protocolVersion: this.protocolVersion,
       capabilities: { tools: {}, resources: {} },
       serverInfo: { name: "ardia-browser", version: this.version },
-      instructions: INSTRUCTIONS,
+      instructions: this.readOnly ? READ_ONLY_INSTRUCTIONS : INSTRUCTIONS,
     };
   }
 
@@ -248,6 +274,23 @@ export class McpServer {
     const given = params["arguments"] ?? {};
     if (typeof given !== "object" || given === null || Array.isArray(given)) throw new RpcError(INVALID_PARAMS, "arguments must be an object");
     const args = given as Record<string, unknown>;
+    if (name === PROFILES_TOOL) {
+      try {
+        if (!this.daemon.listProfiles) {
+          return { content: [{ type: "text", text: JSON.stringify({ profiles: [] }) }] };
+        }
+        const profiles = await this.daemon.listProfiles(signal);
+        return { content: [{ type: "text", text: JSON.stringify({ profiles }) }] };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        return { content: [{ type: "text", text: `✗ ${message}` }], isError: true };
+      }
+    }
+    const allowed = this.readOnly ? new Set<string>([READ_TOOL]) : new Set<string>([REPL_TOOL, ACT_TOOL]);
+    if (typeof name !== "string" || !allowed.has(name)) {
+      throw new RpcError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
+    }
     const nonce = freshNonce();
     let answer: DaemonAnswer;
     let screenshot = false;
@@ -259,17 +302,28 @@ export class McpServer {
         } finally {
           this.forgetPick();
         }
-      } else if (name === ACT_TOOL) {
-        const call = actCall(args);
+      } else {
+        const call = name === READ_TOOL ? readCall(args) : actCall(args);
+        const caller = call.agent !== undefined || call.title !== undefined ? { agent: call.agent, title: call.title } : undefined;
+        if (caller !== undefined) {
+          this.onCaller(caller);
+        }
         const picks = mayPickTab(call.command, call.args, call.stdin);
         if (picks) this.forgetPick();
         try {
           const generation = this.pickGeneration;
           screenshot = SCREENSHOT_COMMANDS.has(call.command);
-          const request = { argv: [call.command, ...call.args], stdin: call.stdin, json: false, full: call.full, maxOutput: call.maxOutput };
+          const request: DaemonRequest = {
+            argv: [call.command, ...call.args],
+            stdin: call.stdin,
+            json: false,
+            full: call.full,
+            maxOutput: call.maxOutput,
+            ...(caller !== undefined ? { caller } : {}),
+          };
           answer = await this.daemon.run(request, signal);
           if (answer.exit !== 0 && answer.code === "no_session_tab" && call.command !== "open" && call.command !== "tab" && call.command !== "script" && call.command !== "batch") {
-            const picked = await this.daemon.run({ argv: ["tab", "active"], stdin: null, json: true, full: false, maxOutput: 0 }, signal, CONTEXT_PROBE_MS);
+            const picked = await this.daemon.run({ argv: ["tab", "active"], stdin: null, json: true, full: false, maxOutput: 0, ...(caller !== undefined ? { caller } : {}) }, signal, CONTEXT_PROBE_MS);
             if (picked.exit === 0) {
               const tabId = parseActiveTab(picked)?.id || null;
               if (this.pickGeneration === generation) this.autoPicked = tabId;
@@ -282,9 +336,8 @@ export class McpServer {
         } finally {
           if (picks) this.forgetPick();
         }
-      } else throw new RpcError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
+      }
     } catch (error) {
-      if (error instanceof RpcError && error.code === INVALID_PARAMS && name !== REPL_TOOL && name !== ACT_TOOL) throw error;
       if (signal.aborted) throw error;
       const text = error instanceof RpcError ? error.message : `✗ ${error instanceof Error ? error.message : String(error)}`;
       return { content: [{ type: "text", text }], isError: true };
@@ -308,19 +361,64 @@ export class McpServer {
 
   private async runRepl(args: Record<string, unknown>, signal: AbortSignal): Promise<DaemonAnswer> {
     const call = replCall(args);
-    const send = (repl: boolean) => this.daemon.run({ argv: replArgv(call, repl), stdin: call.code, json: false, full: call.full, maxOutput: call.full ? 0 : null }, signal);
-    if (!this.replSupported) return send(false);
-    const answer = await send(true);
-    if (this.replConfirmed) return answer;
-    if (answer.code !== null && TRANSPORT_ERRORS.has(answer.code)) return answer;
-    if (!replUnsupported(answer)) {
-      this.replConfirmed = true;
-      return answer;
+    const caller = call.agent !== undefined || call.title !== undefined ? { agent: call.agent, title: call.title } : undefined;
+    if (caller !== undefined) {
+      this.onCaller(caller);
     }
-    this.replSupported = false;
-    const again = await send(false);
-    const note = "note: this daemon has no persistent REPL yet, so the code ran as a one-off script";
-    return { ...again, err: again.err === "" ? `${note}\n` : `${again.err.replace(/\n?$/u, "\n")}${note}\n` };
+    const now = this.now();
+    const hadScope = this.lastReplAt !== null;
+    const idleExpired = hadScope && this.replIdleTimeoutMs > 0 && now - (this.lastReplAt as number) >= this.replIdleTimeoutMs;
+    const profileSwitched =
+      call.profile !== undefined && (this.activeProfile !== undefined ? call.profile !== this.activeProfile : hadScope);
+    const containerSwitched =
+      call.container !== undefined && (this.activeContainer !== undefined ? call.container !== this.activeContainer : hadScope);
+    const effective = idleExpired || profileSwitched || containerSwitched ? { ...call, reset: true } : call;
+    const preambleLines: string[] = [];
+    if (effective.profile !== undefined) preambleLines.push(`state.profile = ${JSON.stringify(effective.profile)};`);
+    if (effective.container !== undefined) preambleLines.push(`state.container = ${JSON.stringify(effective.container)};`);
+    if (effective.profile !== undefined || effective.container !== undefined) {
+      const wantP = effective.profile !== undefined ? JSON.stringify(effective.profile.toLowerCase()) : "null";
+      const wantC = effective.container !== undefined ? JSON.stringify(effective.container.toLowerCase()) : "null";
+      preambleLines.push(
+        `{ const _tabs = await listTabs(); const _match = _tabs.find((t) => (${wantP} === null || String(t.profile ?? "").toLowerCase() === ${wantP}) && (${wantC} === null || String(t.container ?? "").toLowerCase() === ${wantC})); if (_match) { await browse("tab", String(_match.tabId ?? _match.id)); } else if (${wantC} !== null) { throw new Error("No open tab matches requested container " + ${JSON.stringify(effective.container ?? "")}); } else if (${wantP} !== null) { await openTab(null, { profile: ${JSON.stringify(effective.profile ?? "")} }); } }`,
+      );
+    }
+    const source = preambleLines.length > 0 ? `${preambleLines.join("\n")}\n${effective.code}` : effective.code;
+    const send = (repl: boolean) =>
+      this.daemon.run(
+        {
+          argv: replArgv(effective, repl),
+          stdin: source,
+          json: false,
+          full: effective.full,
+          maxOutput: effective.full ? 0 : null,
+          ...(caller !== undefined ? { caller } : {}),
+        },
+        signal,
+      );
+    let answer: DaemonAnswer;
+    if (!this.replSupported) {
+      answer = await send(false);
+    } else {
+      const first = await send(true);
+      if (this.replConfirmed || (first.code !== null && TRANSPORT_ERRORS.has(first.code)) || !replUnsupported(first)) {
+        if (first.code === null || !TRANSPORT_ERRORS.has(first.code)) this.replConfirmed = true;
+        answer = first;
+      } else {
+        this.replSupported = false;
+        const again = await send(false);
+        const note = "note: this daemon has no persistent REPL yet, so the code ran as a one-off script";
+        answer = { ...again, err: again.err === "" ? `${note}\n` : `${again.err.replace(/\n?$/u, "\n")}${note}\n` };
+      }
+    }
+    this.lastReplAt = this.now();
+    if (call.profile !== undefined) this.activeProfile = call.profile;
+    if (call.container !== undefined) this.activeContainer = call.container;
+    if (idleExpired) {
+      const note = "note: idle REPL session expired; started a fresh scope";
+      answer = { ...answer, err: answer.err === "" ? `${note}\n` : `${note}\n${answer.err}` };
+    }
+    return answer;
   }
 
   private async probeTabs(signal: AbortSignal, pickActive = false): Promise<TabProbe> {

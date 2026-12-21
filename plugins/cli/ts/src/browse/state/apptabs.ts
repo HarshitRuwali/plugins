@@ -467,6 +467,8 @@ function socketStat(file: string): { dev: number; ino: number } | "missing" | "u
   }
 }
 
+export type AppTabMeta = { profile: string | null; container: string | null };
+
 export type AppTabState = {
   readonly endpoint: Endpoint | null;
   readonly caller: Caller | null;
@@ -474,6 +476,7 @@ export type AppTabState = {
   readonly targetInfos: ReadonlyMap<string, Record<string, unknown>>;
   readonly appTabs: Map<string, string>;
   readonly appGenerations: Map<string, unknown>;
+  readonly appTabMeta?: Map<string, AppTabMeta>;
   refreshTargets?(): Promise<unknown>;
   noteAppTabs?(paired: ReadonlyMap<string, string>, present?: ReadonlySet<string> | null): void;
 };
@@ -669,11 +672,18 @@ export function reportsTargets(rows: AppRow[]): boolean {
   return rows.some((row) => Object.hasOwn(row, "targetId"));
 }
 
-export function pairByTarget(rows: AppRow[], targetInfos: ReadonlyMap<string, unknown>): Map<string, { app: string; generation: unknown }> {
-  const paired = new Map<string, { app: string; generation: unknown }>();
+export function pairByTarget(
+  rows: AppRow[],
+  targetInfos: ReadonlyMap<string, unknown>,
+): Map<string, { app: string; generation: unknown; profile: string | null; container: string | null }> {
+  const paired = new Map<string, { app: string; generation: unknown; profile: string | null; container: string | null }>();
   for (const row of rows) {
     const target = row["targetId"];
-    if (typeof target === "string" && targetInfos.has(target)) paired.set(target, { app: row.id, generation: row["pageGeneration"] ?? null });
+    if (typeof target === "string" && targetInfos.has(target)) {
+      const profile = typeof row["profile"] === "string" && row["profile"] !== "" ? row["profile"] : null;
+      const container = typeof row["container"] === "string" && row["container"] !== "" ? row["container"] : null;
+      paired.set(target, { app: row.id, generation: row["pageGeneration"] ?? null, profile, container });
+    }
   }
   return paired;
 }
@@ -715,9 +725,33 @@ export async function appTabMap(state: AppTabState, timeout = WINDOWS_TIMEOUT * 
   if (windows === null) return new Map();
   const rows = appTabRows(windows);
   const paired = pairByTarget(rows, state.targetInfos);
+  const metaByApp = new Map<string, AppTabMeta>();
+  if (state.appTabMeta && paired.size > 0 && [...paired.values()].some((entry) => entry.container === null)) {
+    try {
+      const listed = await appCall(state, "tabs.list", null, Math.min(timeout, WINDOWS_TIMEOUT));
+      if (Array.isArray(listed)) {
+        for (const item of listed) {
+          const row = record(item);
+          const id = row["id"];
+          if (typeof id !== "string" || id === "") continue;
+          metaByApp.set(id, {
+            profile: typeof row["profile"] === "string" && row["profile"] !== "" ? row["profile"] : null,
+            container: typeof row["container"] === "string" && row["container"] !== "" ? row["container"] : null,
+          });
+        }
+      }
+    } catch {}
+  }
   for (const [target, entry] of paired) {
     state.appTabs.set(target, entry.app);
     state.appGenerations.set(target, entry.generation);
+    if (state.appTabMeta) {
+      const extra = metaByApp.get(entry.app);
+      state.appTabMeta.set(target, {
+        profile: entry.profile ?? extra?.profile ?? null,
+        container: entry.container ?? extra?.container ?? null,
+      });
+    }
   }
   const apps = new Map([...paired].map(([target, entry]) => [target, entry.app]));
   state.noteAppTabs?.(apps, new Set(rows.map((row) => row.id)));

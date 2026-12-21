@@ -11,7 +11,7 @@ import { release as releaseClaims } from "../daemon/claims.ts";
 import { type Endpoint, unreachableMessage } from "../endpoint.ts";
 import { clock, flag, spent } from "../metrics.ts";
 import { wallSeconds } from "../tokens.ts";
-import { APP_TAB, appActiveTarget, appTabError, appTabMap, appTabTarget } from "./apptabs.ts";
+import { APP_TAB, appActiveTarget, appTabError, appTabMap, type AppTabMeta, appTabTarget } from "./apptabs.ts";
 import { detachedError, type Element, Page, quiet, WORLD_NAME } from "./page.ts";
 import * as pierce from "./pierce.ts";
 import { type Json, record } from "./records.ts";
@@ -237,6 +237,7 @@ export class State extends Refs implements temptabs.TempTabState {
   readonly appTabs = new Map<string, string>();
   readonly usedAt = new Map<string, number>();
   readonly appGenerations = new Map<string, unknown>();
+  readonly appTabMeta = new Map<string, AppTabMeta>();
   readonly onTabCreated = new Set<(targetId: string) => void>();
   readonly opened = new Set<string>();
   readonly created = new Set<string>();
@@ -546,6 +547,7 @@ export class State extends Refs implements temptabs.TempTabState {
     }
     this.appTabs.delete(targetId);
     this.appGenerations.delete(targetId);
+    this.appTabMeta.delete(targetId);
   }
 
   startOf: (pid: number) => string = processStart;
@@ -1403,6 +1405,7 @@ export class State extends Refs implements temptabs.TempTabState {
     const rows: TabRow[] = [];
     for (const [targetId, info] of this.targetInfos) {
       if ((info["url"] === "about:blank" && !this.opened.has(targetId) && targetId !== this.current) || hidden.has(targetId)) continue;
+      const meta = this.appTabMeta.get(targetId);
       rows.push({
         tabId: this.tabId(targetId),
         appTabId: appTabs?.get(targetId) || this.appTabs.get(targetId) || null,
@@ -1415,6 +1418,8 @@ export class State extends Refs implements temptabs.TempTabState {
         openedBySession: this.opened.has(targetId),
         openedBy: this.opened.has(targetId) ? this.session : (openedElsewhere.get(targetId) ?? null),
         usedBy: usedElsewhere.get(targetId) ?? [],
+        ...(meta?.profile ? { profile: meta.profile } : {}),
+        ...(meta?.container ? { container: meta.container } : {}),
       });
     }
     const order = (row: TabRow) => (/^[0-9]+$/u.test(row.tabId.slice(1)) ? Number(row.tabId.slice(1)) : 0);

@@ -1782,7 +1782,8 @@
     const argv = ["tab", "new"];
     if (resolved !== null && !resolved.startsWith("-")) argv.push(resolved);
     if (opts.label) argv.push("--label", String(opts.label));
-    if (opts.profile) argv.push("--profile", String(opts.profile));
+    const profile = opts.profile ?? (typeof state.profile === "string" && state.profile !== "" ? state.profile : null);
+    if (profile) argv.push("--profile", String(profile));
     if (opts.background === true) argv.push("--background");
     if (opts.lean === true) argv.push("--lean");
     if (opts.instantMotion === true) argv.push("--instant-motion");
@@ -1817,10 +1818,14 @@
     const opts = plainObject(options) ? options : {};
     const resolved = await absolute(url);
     const all = await listTabs();
-    const wantedProfile = opts.profile ? String(opts.profile).toLowerCase() : null;
+    const rawProfile = opts.profile ?? (typeof state.profile === "string" && state.profile !== "" ? state.profile : null);
+    const wantedProfile = rawProfile ? String(rawProfile).toLowerCase() : null;
+    const rawContainer = opts.container ?? (typeof state.container === "string" && state.container !== "" ? state.container : null);
+    const wantedContainer = rawContainer ? String(rawContainer).toLowerCase() : null;
     const match = all.find((t) => {
       if (typeof t.url !== "string" || !sameExactUrl(t.url, resolved)) return false;
       if (wantedProfile && (typeof t.profile !== "string" || t.profile.toLowerCase() !== wantedProfile)) return false;
+      if (wantedContainer && (typeof t.container !== "string" || t.container.toLowerCase() !== wantedContainer)) return false;
       return true;
     });
     if (match) {
