@@ -5,6 +5,7 @@ import { type Args, type Io } from "./cli-command.ts";
 import * as files from "./config-files.ts";
 import { ConfigError } from "./config-files.ts";
 import { call as callControl, ControlFailure, errorCode, type Failure, Unsendable } from "./control.ts";
+import { resolveRemoteHost } from "./remote.ts";
 import { dumps, type JsonObject, type Value } from "./json.ts";
 import { listAt, openAt, renamePaths } from "./libc.ts";
 import { expandUser, join, purePath } from "./paths.ts";
@@ -141,7 +142,25 @@ function pluginLine(plugin: Value): [string, Value[]] {
 
 async function cmdList(args: Args, io: Io): Promise<number> {
   const reply = await ask(args, "plugins", undefined);
-  const plugins: Value = reply.ok ? reply.result : filesListing(args);
+  let plugins: Value;
+  if (reply.ok) {
+    plugins = reply.result;
+  } else {
+    let isRemote = false;
+    try {
+      isRemote = resolveRemoteHost() !== null;
+    } catch {
+      isRemote = true;
+    }
+    if (isRemote) {
+      if (reply.failure.kind === "method") {
+        io.complain(`ardia plugins list: ${reply.failure.message}`);
+        return 1;
+      }
+      return unreachableExit(reply.failure, io);
+    }
+    plugins = filesListing(args);
+  }
   if (args["json"]) {
     io.say(dumps(plugins, "indented"));
     return 0;
@@ -353,6 +372,15 @@ function removeQuietly(path: string): void {
 }
 
 async function cmdInstall(args: Args, io: Io): Promise<number> {
+  try {
+    if (resolveRemoteHost() !== null) {
+      io.complain("ardia plugins install: installing plugins operates on local files and cannot target a remote host; pass --host local");
+      return 1;
+    }
+  } catch (error) {
+    io.complain(`ardia plugins install: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
   const source = purePath(expandUser(args["source"] as string));
   let manifest: JsonObject;
   try {
@@ -490,6 +518,15 @@ async function cmdRemove(args: Args, io: Io): Promise<number> {
   }
   if (failure.kind === "unreachable" && failure.sent) {
     io.complain(`ardia plugins remove: Ardia got the request but didn't answer, so ${name} is left as it is. Run this again.`);
+    return unreachableExit(failure, io);
+  }
+  let hasRemoteHost = false;
+  try {
+    hasRemoteHost = resolveRemoteHost() !== null;
+  } catch {
+    hasRemoteHost = true;
+  }
+  if (hasRemoteHost) {
     return unreachableExit(failure, io);
   }
   const target = join(pluginsFolder(args), name);

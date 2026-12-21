@@ -28,7 +28,20 @@ async function failCli(argv: string[], message: string, status: number, errorCod
   return status;
 }
 
+async function refuseRemoteForLocalDaemon(argv: string[], command: string): Promise<number | null> {
+  const { localOnlyCommandError } = await import("./remote.ts");
+  try {
+    const blocked = localOnlyCommandError(command);
+    if (blocked === null) return null;
+    return failCli(argv, blocked, 2, "unsupported", command);
+  } catch (error) {
+    return failCli(argv, error instanceof Error ? error.message : String(error), 2, "usage_error", command);
+  }
+}
+
 async function serveBrowse(argv: string[], notes?: NotesArgv, repl?: ReplArgv): Promise<number> {
+  const blocked = await refuseRemoteForLocalDaemon(argv, repl !== undefined ? "repl" : notes !== undefined ? "notes" : "browse");
+  if (blocked !== null) return blocked;
   const [browse, paths] = await Promise.all([
     import("./browse/index.ts"),
     import("./paths.ts"),
@@ -76,6 +89,17 @@ async function serveOnce(argv: string[]): Promise<number | undefined> {
   const chosen = await withArgparse(route(argv, parseCommand), argv);
   if (chosen.kind === "unmatched" || chosen.kind === "version") return undefined;
   if (!paths.pathsAreText()) return failCli(argv, "environment paths and the working directory must be valid UTF-8 text", 1, "invalid_value");
+  const localOnlyCommand =
+    chosen.kind === "computer" || chosen.kind === "hooks" || chosen.kind === "on" || chosen.kind === "scripts" || chosen.kind === "tools"
+      ? chosen.kind
+      : chosen.kind === "config" &&
+          (chosen.command.group !== "plugins" || chosen.command.verb === "install" || chosen.command.verb === "check")
+        ? chosen.command.label
+        : null;
+  if (localOnlyCommand !== null) {
+    const blocked = await refuseRemoteForLocalDaemon(argv, localOnlyCommand);
+    if (blocked !== null) return blocked;
+  }
   if (chosen.kind === "computer" || chosen.kind === "hooks" || chosen.kind === "on") return (await import("./serve-commands.ts")).serveCommand(chosen, argv);
   const { serveHelp, serveListing } = await import("./serve.ts");
   if (chosen.kind === "help") return serveHelp(argv, Boolean(chosen.all));
@@ -157,16 +181,19 @@ const GLOBAL_VALUE_FLAGS = new Set([
   "--timeout",
   "--session",
   "--host",
+  "--agent",
+  "--title",
   "--max-output",
   "--profile",
   "--output",
   "-o",
 ]);
 
-function takeCallerFlags(argv: string[]): { argv: string[]; agent?: string; title?: string } {
+function takeTopLevelFlags(argv: string[]): { argv: string[]; agent?: string; title?: string; host?: string } {
   const out: string[] = [];
   let agent: string | undefined;
   let title: string | undefined;
+  let host: string | undefined;
   let index = 0;
   let seenCommand = false;
   while (index < argv.length) {
@@ -196,6 +223,16 @@ function takeCallerFlags(argv: string[]): { argv: string[]; agent?: string; titl
         index += 1;
         continue;
       }
+      if (token === "--host" && index + 1 < argv.length) {
+        host = argv[index + 1];
+        index += 2;
+        continue;
+      }
+      if (token.startsWith("--host=")) {
+        host = token.slice("--host=".length);
+        index += 1;
+        continue;
+      }
       if (GLOBAL_VALUE_FLAGS.has(token) && index + 1 < argv.length) {
         out.push(token, argv[index + 1] as string);
         index += 2;
@@ -206,15 +243,31 @@ function takeCallerFlags(argv: string[]): { argv: string[]; agent?: string; titl
     out.push(token);
     index += 1;
   }
-  return { argv: out, ...(agent !== undefined ? { agent } : {}), ...(title !== undefined ? { title } : {}) };
+  return {
+    argv: out,
+    ...(agent !== undefined ? { agent } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(host !== undefined ? { host } : {}),
+  };
 }
 
 async function main(argv: string[]): Promise<number> {
-  const extracted = takeCallerFlags(argv);
+  const extracted = takeTopLevelFlags(argv);
   if (extracted.agent !== undefined || extracted.title !== undefined) {
     const { setCallerOverride } = await import("./caller.ts");
     setCallerOverride({ agent: extracted.agent, title: extracted.title });
-    argv = extracted.argv;
+  }
+  if (extracted.host !== undefined) {
+    const { setHostOverride } = await import("./remote.ts");
+    setHostOverride(extracted.host);
+  }
+  argv = extracted.argv;
+  if (argv[0] === "host") {
+    const { serveHostCommand } = await import("./remote.ts");
+    const result = serveHostCommand(argv.slice(1));
+    if (result.out) process.stdout.write(result.out);
+    if (result.err) toStderr(result.err);
+    return result.status;
   }
   if (argv[0] === "daemon") process.exit(await (await import("./browse/daemon/main.ts")).daemonMain(argv.slice(1)));
   if (argv.length === 1 && argv[0] === FLUSH_ARGUMENT) return runFlusher();
@@ -236,7 +289,13 @@ async function main(argv: string[]): Promise<number> {
     const managed = mcp.mcpManageArgv(argv);
     if (managed !== undefined) process.exit(mcp.mcpManageMain(managed));
     const parsed = mcp.mcpArgv(argv);
-    if (parsed !== undefined) process.exit(await mcp.mcpMain(parsed));
+    if (parsed !== undefined) {
+      if (!("error" in parsed) && !parsed.help) {
+        const blocked = await refuseRemoteForLocalDaemon(argv, "mcp");
+        if (blocked !== null) process.exit(blocked);
+      }
+      process.exit(await mcp.mcpMain(parsed));
+    }
   }
   if (!interruptsIgnored()) catchInterrupts();
   if (argv.some((word) => word.includes(LOSSY))) {

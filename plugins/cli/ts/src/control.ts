@@ -9,6 +9,7 @@ import { baseName, errnoOf, join, LINUX, purePath, envSet, expandUser, home, str
 import { MIN_APP_PROTOCOL, PROTOCOL, SOCKET_FILE } from "./protocol.ts";
 import { toStderr } from "./printable.ts";
 import { cachedCaller } from "./caller.ts";
+import { openRemoteSession, RemoteCallError, type RemoteSessionHandle, resolveRemoteHost } from "./remote.ts";
 import { controlFilePath, firstAccepting, gpuiDataDir, socketOrder, webuiDataDir } from "./socket-folder.ts";
 import { strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
@@ -316,16 +317,46 @@ function peerOf(fd: number): number | undefined {
   }
 }
 
-export class Session {
-  constructor(private readonly connection: Connection) {}
+function toControlFailure(error: unknown): ControlFailure {
+  if (error instanceof ControlFailure) return error;
+  if (error instanceof RemoteCallError) {
+    if (error.kind === "interrupted") return new ControlFailure({ kind: "interrupted" });
+    if (error.kind === "method") return new ControlFailure({ kind: "method", code: error.code, message: error.message });
+    if (error.kind === "invalid") return new ControlFailure({ kind: "invalid", message: error.message });
+    if (error.kind === "incompatible") return new ControlFailure({ kind: "incompatible", message: error.message });
+    return new ControlFailure({ kind: "unreachable", message: error.message, sent: error.sent });
+  }
+  return new ControlFailure({
+    kind: "unreachable",
+    message: error instanceof Error ? error.message : String(error),
+    sent: false,
+  });
+}
 
-  call(method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false): Promise<Value> {
-    return callOn(this.connection, method, params, timeout, requireOutcome);
+export class Session {
+  constructor(
+    private readonly connection: Connection | null,
+    private readonly remote: RemoteSessionHandle | null = null,
+  ) {}
+
+  async call(method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false): Promise<Value> {
+    if (this.remote !== null) {
+      if (params !== undefined && unsendable(params)) throw new Unsendable();
+      try {
+        return await this.remote.call(method, params, timeout, requireOutcome);
+      } catch (error) {
+        throw toControlFailure(error);
+      }
+    }
+    return callOn(this.connection!, method, params, timeout, requireOutcome);
   }
 
   async nextEvent(): Promise<EventLine> {
+    if (this.remote !== null) {
+      throw new ControlFailure({ kind: "method", code: "unsupported", message: "event streaming is not supported over a remote host session yet" });
+    }
     try {
-      return await this.connection.nextEvent();
+      return await this.connection!.nextEvent();
     } catch (error) {
       if (!(error instanceof Stop)) throw error;
       if (error.kind === "interrupted") throw new ControlFailure({ kind: "interrupted" });
@@ -334,11 +365,34 @@ export class Session {
   }
 
   takeDropped(): number {
-    return this.connection.takeDropped();
+    return this.connection ? this.connection.takeDropped() : 0;
   }
 }
 
 export async function withSession<T>(dataDir: string | undefined, work: (session: Session) => Promise<T>, wait: HelloWait = HELLO_WAIT, watch: StartupWatch = SYSTEM_WATCH): Promise<T> {
+  let remoteHost = null;
+  try {
+    remoteHost = resolveRemoteHost();
+  } catch (error) {
+    throw toControlFailure(error);
+  }
+  if (remoteHost !== null) {
+    if (interrupted()) throw new ControlFailure({ kind: "interrupted" });
+    const subscription = interruptSubscription();
+    let remote: RemoteSessionHandle | undefined;
+    try {
+      try {
+        remote = await openRemoteSession(remoteHost, wait.limit, { interrupted, subscribe: subscription });
+      } catch (error) {
+        throw toControlFailure(error);
+      }
+      if (interrupted()) throw new ControlFailure({ kind: "interrupted" });
+      return await work(new Session(null, remote));
+    } finally {
+      subscription(undefined);
+      remote?.close();
+    }
+  }
   const candidates = socketFiles(dataDir);
   const { path, socket } = await whileStarting(
     (seen) => {
@@ -376,7 +430,7 @@ export async function withSession<T>(dataDir: string | undefined, work: (session
   }
 }
 
-export function call(dataDir: string | undefined, method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false): Promise<Value> {
+export async function call(dataDir: string | undefined, method: string, params: Value | undefined, timeout: number = CALL_TIMEOUT, requireOutcome = false): Promise<Value> {
   return withSession(dataDir, async (session) => {
     if (params !== undefined && unsendable(params)) throw new Unsendable();
     return session.call(method, params, timeout, requireOutcome);
