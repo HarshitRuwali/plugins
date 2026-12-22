@@ -1,5 +1,6 @@
 import type { Option, Parsed, Spec } from "./argv.ts";
-import { withSession } from "./control.ts";
+import { BROKE, CLOSED } from "./connection.ts";
+import { NOT_REACHABLE, withSession } from "./control.ts";
 import { dumps, type JsonObject, object, type Value } from "./json.ts";
 import { shown } from "./printable.ts";
 import { HookValueError, parseDurationExact } from "./hooks/model.ts";
@@ -10,6 +11,8 @@ import { PythonError, TypedError, Unsupported } from "./util/exceptions.ts";
 import { strOf } from "./util/repr.ts";
 import { intOfDigits, isDigits } from "./util/numbers.ts";
 import { codePoints } from "./util/codepoints.ts";
+
+export const EVENTS_CLOSED = "Ardia closed the connection. It quit, or this command was paused for too long. Run it again.";
 
 export const EVENTS = [
   "window.opened",
@@ -228,6 +231,14 @@ function plural(count: number): string {
   return count !== 1 ? "s" : "";
 }
 
+function hungUp(message: string): string | undefined {
+  const lead = `${NOT_REACHABLE} (`;
+  if (!message.startsWith(lead)) return undefined;
+  const reason = message.slice(lead.length, -1);
+  if (reason === CLOSED) return EVENTS_CLOSED;
+  return reason.startsWith(`${BROKE} (`) ? `${EVENTS_CLOSED} ${reason.slice(BROKE.length + 1)}` : undefined;
+}
+
 export async function runEvents(context: Context, parsed: Parsed): Promise<number> {
   let names: string[];
   let idle: bigint | undefined;
@@ -244,10 +255,12 @@ export async function runEvents(context: Context, parsed: Parsed): Promise<numbe
   if (parsed.flags.has("full_urls")) params.set("fullUrls", true);
   if (idle !== undefined) params.set("idle", object([["tab", [idle]], ["user", [idle]]]));
   const json = parsed.flags.has("json");
+  let subscribed = false;
   try {
     await withSession(parsed.values.get("data_dir"), async (session) => {
       context.committed();
       await session.call("subscribe", params);
+      subscribed = true;
       for (;;) {
         const { message, raw } = await session.nextEvent();
         const behind = session.takeDropped();
@@ -267,7 +280,8 @@ export async function runEvents(context: Context, parsed: Parsed): Promise<numbe
       return 1;
     }
     noteUnreachable(context, failure);
-    context.complain(`ardia: ${"message" in failure ? failure.message : ""}`);
+    const message = "message" in failure ? failure.message : "";
+    context.complain(`ardia: ${(subscribed ? hungUp(message) : undefined) ?? message}`);
     return 2;
   }
   return 0;
