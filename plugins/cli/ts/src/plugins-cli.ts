@@ -30,16 +30,13 @@ function pluginsFolder(args: Args): string {
   return join(files.places(args["data_dir"] as string | undefined).folder, "plugins");
 }
 
-function chosenHost(): RemoteHost | null | undefined {
+async function ask(args: Args, method: string, params: Value | undefined, timeout = 30, chosen?: RemoteHost | null): Promise<Reply> {
+  let host: RemoteHost | null;
   try {
-    return resolveRemoteHost();
-  } catch {
-    return undefined;
+    host = chosen === undefined ? resolveRemoteHost() : chosen;
+  } catch (error) {
+    return { ok: false, failure: { kind: "unreachable", message: error instanceof Error ? error.message : String(error), sent: false }, remote: true };
   }
-}
-
-async function ask(args: Args, method: string, params: Value | undefined, timeout = 30): Promise<Reply> {
-  const host = chosenHost();
   try {
     return { ok: true, result: await callControl(args["data_dir"] as string | undefined, method, params, timeout, false, host) };
   } catch (error) {
@@ -465,7 +462,7 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     const again = [...manifestProblems(args, copied, { allowOfficial: false }), ...(manifestId(copied) === name ? [] : [`its name changed to ${text(manifestId(copied) ?? null)} while it was copied`])];
     if (again.length > 0) throw new ConfigError(again.join("; "));
     if (force && present(target)) {
-      const reply = await ask(args, "plugins.disable", new Map<string, Value>([["name", name]]));
+      const reply = await ask(args, "plugins.disable", new Map<string, Value>([["name", name]]), undefined, null);
       turnedOff = reply.ok;
     }
     replacing = publish(staged, target, join(staging, "previous"), force);

@@ -255,19 +255,32 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
       switchToLocal = false;
       serveHostCommand(["use", "Live Mac"], storeFile);
       const asked = seenMethods.length;
-      const realEnv = process.env;
-      let reads = 0;
-      const localStore = path.join(dir, "no-hosts.json");
-      process.env = new Proxy(realEnv, {
-        get: (env, key) => (key !== "ARDIA_REMOTE_HOSTS_PATH" ? env[key as string] : reads++ === 0 ? localStore : storeFile),
-      });
-      try {
-        expect(await runPlugins("remove", { data_dir: data, name: "tool" }, switchedIo)).toBe(0);
-      } finally {
-        process.env = realEnv;
-      }
-      expect(seenMethods.length).toBe(asked);
+      const noHosts = path.join(dir, "no-hosts.json");
+      const corrupt = path.join(dir, "corrupt.json");
+      writeFileSync(corrupt, "{not-json");
+      const whileStoreChanges = async (first: string, verb: string, args: Record<string, unknown>): Promise<number> => {
+        const realEnv = process.env;
+        let reads = 0;
+        process.env = new Proxy(realEnv, {
+          get: (env, key) => (key !== "ARDIA_REMOTE_HOSTS_PATH" ? env[key as string] : reads++ === 0 ? first : storeFile),
+        });
+        try {
+          return await runPlugins(verb, { data_dir: data, ...args }, switchedIo);
+        } finally {
+          process.env = realEnv;
+        }
+      };
+      expect(await whileStoreChanges(corrupt, "remove", { name: "tool" })).toBe(2);
+      expect(switched.at(-1)).toContain("malformed JSON");
+      expect(existsSync(local)).toBe(true);
+      const source = path.join(dir, "source");
+      mkdirSync(source);
+      writeFileSync(path.join(source, "plugin.json"), JSON.stringify({ manifest: 3, id: "tool", name: "Tool", main: "main.js" }));
+      expect(await whileStoreChanges(noHosts, "install", { source, force: true })).toBe(0);
+      expect(switched.at(-1)).toContain("shows if it's on");
+      expect(await whileStoreChanges(noHosts, "remove", { name: "tool" })).toBe(0);
       expect(existsSync(local)).toBe(false);
+      expect(seenMethods.slice(asked)).toEqual([]);
 
       expect(seenCiphertexts.length).toBeGreaterThanOrEqual(8);
       expect(seenCiphertexts.join("|")).not.toContain("tabs.list");
