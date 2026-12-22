@@ -983,8 +983,7 @@
       highlight: async (selector) => (await pBrowse(["highlight", selStr(selector, "page.highlight()")])).data,
       pdf: (options) => {
         const opts = typeof options === "string" ? { path: options } : plainObject(options) ? options : {};
-        const argv = ["pdf"];
-        if (opts.path) argv.push(String(opts.path));
+        const argv = ["pdf", String(opts.path || `page-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`)];
         argv.push(...flags(opts, { format: "--format", landscape: "--landscape" }));
         return pBrowse(argv).then((answer) => answer.data);
       },

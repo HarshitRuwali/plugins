@@ -15,6 +15,8 @@ const EAGAIN = new Set(["EAGAIN", "EWOULDBLOCK"]);
 const EPIPE = 32;
 const EVENT_QUEUE_CAP = 1000;
 export const EVENT_QUEUE_BYTES = 32 * 1024 * 1024;
+export const CLOSED = "Ardia closed the connection";
+export const BROKE = "the connection broke";
 export const UNREADABLE_LINE = "Ardia sent a line nested too deeply to read";
 const LOSSY_UTF8 = new TextDecoder("utf-8", { fatal: false });
 
@@ -89,9 +91,9 @@ export class Connection {
     private readonly onWake: (wake: (() => void) | undefined) => void,
   ) {
     socket.on("data", (chunk: Buffer) => this.received(chunk));
-    socket.on("end", () => this.lose("Ardia closed the connection"));
-    socket.on("close", () => this.lose("Ardia closed the connection"));
-    socket.on("error", (error) => this.lose(`the connection broke (${strerror(errnoOf(error))})`));
+    socket.on("end", () => this.lose(CLOSED));
+    socket.on("close", () => this.lose(CLOSED));
+    socket.on("error", (error) => this.lose(`${BROKE} (${strerror(errnoOf(error))})`));
   }
 
   private notify(): void {

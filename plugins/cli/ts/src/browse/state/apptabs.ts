@@ -19,6 +19,10 @@ const SUN_PATH_MAX = LINUX ? 107 : 104;
 const MAX_LINE = 4 * 1024 * 1024;
 const POOL_IDLE_MS = 500;
 const MAX_INFLIGHT = 4;
+const FULL_RETRY_MS = 100;
+const FULL_WAIT_MS = 2000;
+const SOCKET_FULL = "Too many programs are connected to Ardia; close one, such as another agent's browse session, and try again";
+const SAYS_FULL = /^Too many programs/u;
 const POOL_CONNS = 2;
 const QUICK_CONTROL = new Set(["windows", "methods"]);
 const POOLABLE_CONTROL = new Set([
@@ -71,7 +75,7 @@ class ControlConn {
     private readonly servedBy: number | null = null,
   ) {
     this.socket = net.connect(file);
-    this.socket.on("error", (error) => this.failAll(this.connected ? new ControlRefused("unreachable", error.message) : new NotConnected(error.message)));
+    this.socket.on("error", (error) => this.failAll(this.greeted || (this.connected && !turnedAway(error)) ? new ControlRefused("unreachable", error.message) : connectFailure(error)));
     this.socket.on("end", () => this.failAll(new ControlRefused("unreachable", "the control socket closed")));
     this.socket.on("close", () => {
       this.failAll(new ControlRefused("unreachable", "the control socket closed"));
@@ -170,7 +174,8 @@ class ControlConn {
       }
       const failed = record(reply["error"]);
       if (reply["id"] === null && reply["error"] !== undefined) {
-        this.failAll(new ControlRefused("refused", String(failed["message"] || "Ardia turned this program away")));
+        const why = String(failed["message"] || "Ardia turned this program away");
+        this.failAll(!this.greeted && SAYS_FULL.test(why) ? new SocketFull() : new ControlRefused("refused", why));
         return;
       }
       if (reply["id"] === 1 && !this.greeted) {
@@ -517,6 +522,20 @@ export class UnsafeSocket extends ControlRefused {
 
 export class OtherInstance extends NotConnected {}
 
+export class SocketFull extends NotConnected {
+  constructor() {
+    super(SOCKET_FULL);
+  }
+}
+
+export function connectFailure(error: Error): NotConnected {
+  return turnedAway(error) ? new SocketFull() : new NotConnected(error.message);
+}
+
+function turnedAway(error: Error): boolean {
+  return ["ECONNRESET", "EPIPE"].includes((error as NodeJS.ErrnoException).code ?? "");
+}
+
 function servingPid(fd: unknown): number | null {
   try {
     return typeof fd === "number" ? peerPid(fd) : null;
@@ -553,6 +572,26 @@ export async function controlCall(
   params: Record<string, unknown> | null,
   timeout: number,
   signal: AbortSignal | null = currentSignal(),
+): Promise<unknown> {
+  const deadline = performance.now() + timeout * 1000;
+  const giveUp = Math.min(deadline, performance.now() + FULL_WAIT_MS);
+  for (;;) {
+    try {
+      return await controlCallOnce(file, caller, method, params, (deadline - performance.now()) / 1000, signal);
+    } catch (error) {
+      if (!(error instanceof SocketFull) || signal?.aborted || performance.now() + FULL_RETRY_MS >= giveUp) throw error;
+    }
+    await sleep(FULL_RETRY_MS / 1000, signal);
+  }
+}
+
+async function controlCallOnce(
+  file: string,
+  caller: Caller | null,
+  method: string,
+  params: Record<string, unknown> | null,
+  timeout: number,
+  signal: AbortSignal | null,
 ): Promise<unknown> {
   if (signal?.aborted) throw new Cancelled();
   const stat = socketStat(file);

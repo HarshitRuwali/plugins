@@ -36,6 +36,17 @@ const ok = (data: unknown = {}, text = ""): Answer => ({ ok: true, text, data })
 const argvOf = (request: Record<string, unknown>) => (Array.isArray(request["argv"]) ? (request["argv"] as string[]) : []);
 const calls = (requests: Record<string, unknown>[]) => requests.filter((request) => request["op"] === "call").map(argvOf);
 
+describe("page.pdf in the prelude", () => {
+  test("a call without a path still sends one, ahead of the format and landscape flags", async () => {
+    const { requests } = await runMock('await page.pdf({ format: "A4", landscape: true }); await page.pdf(); await page.pdf("mine.pdf")', () => ok({ path: "x" }));
+    const [flagged, bare, named] = calls(requests);
+    expect(flagged).toEqual(["pdf", expect.stringMatching(/^page-\d+-[a-z0-9]+\.pdf$/), "--format", "A4", "--landscape"]);
+    expect(bare).toEqual(["pdf", expect.stringMatching(/^page-\d+-[a-z0-9]+\.pdf$/)]);
+    expect(named).toEqual(["pdf", "mine.pdf"]);
+    expect(flagged?.[1]).not.toBe(bare?.[1]);
+  });
+});
+
 describe("page.waitForEvent in the prelude", () => {
   test("popup resolves to a target-bound page handle", async () => {
     const { requests, result } = await runMock('const p = await page.waitForEvent("popup"); return [p.targetId, p.tabId, String(p.url()), p.owned]', (request) =>

@@ -1,5 +1,5 @@
 import { ParamsError, strictJson } from "../cdp/params.ts";
-import { BrowseError, Gated, Usage } from "../daemon-errors.ts";
+import { BrowseError, Gated, Unreachable, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { flag } from "../metrics.ts";
 import { appCall, ControlRefused, listedAppTab } from "../state/apptabs.ts";
@@ -78,21 +78,29 @@ function headerValues(args: string[]): Record<string, string> {
   throw new Usage("set headers takes a JSON object with string values", null, "bad_value");
 }
 
+export function offscreenRefusal(error: unknown): unknown {
+  if (!(error instanceof ControlRefused)) return error;
+  if (error.code === "unknown_method") return new BrowseError("This Ardia can't take a tab off-screen for a viewport yet; update Ardia", null, "viewport_unsupported");
+  if (["not_connected", "unsafe"].includes(error.code)) return new Unreachable(`Couldn't ask Ardia to take the tab off-screen: ${error.message}`, null, "unreachable");
+  if (["unreachable", "timeout", "too_long", "bad_reply"].includes(error.code)) {
+    return new BrowseError(`Couldn't ask Ardia to take the tab off-screen (${error.message})`, null, "viewport_unsupported");
+  }
+  return new BrowseError(`${NEEDS_HIDDEN_TAB}. ${error.message} ${OPEN_ONE}`, null, "viewport_needs_hidden_tab");
+}
+
 async function goOffscreen(ctx: Ctx, page: Page): Promise<boolean> {
   const state = ctx.state;
   if (state.endpoint === null || state.endpoint.explicit) return false;
   if (await engineOffscreen(state, page.targetId)) return true;
   const appTab = await listedAppTab(state, page.targetId, { created: state.created.has(page.targetId) });
-  if (!appTab) throw new BrowseError(`${NEEDS_HIDDEN_TAB}. Ardia doesn't list this session's tab. ${OPEN_ONE}`, null, "viewport_needs_hidden_tab");
   try {
+    if (!appTab) {
+      await appCall(state, "windows", null);
+      throw new BrowseError(`${NEEDS_HIDDEN_TAB}. Ardia doesn't list this session's tab. ${OPEN_ONE}`, null, "viewport_needs_hidden_tab");
+    }
     await appCall(state, "offscreen", { tab: appTab }, OFFSCREEN_TIMEOUT);
   } catch (error) {
-    if (!(error instanceof ControlRefused)) throw error;
-    if (error.code === "unknown_method") throw new BrowseError("This Ardia can't take a tab off-screen for a viewport yet; update Ardia", null, "viewport_unsupported");
-    if (["unreachable", "timeout", "too_long", "bad_reply"].includes(error.code)) {
-      throw new BrowseError(`Couldn't ask Ardia to take the tab off-screen (${error.message})`, null, "viewport_unsupported");
-    }
-    throw new BrowseError(`${NEEDS_HIDDEN_TAB}. ${error.message} ${OPEN_ONE}`, null, "viewport_needs_hidden_tab");
+    throw offscreenRefusal(error);
   }
   state.setOffscreen(page.targetId, true);
   state.appTabs.delete(page.targetId);

@@ -9,6 +9,9 @@ import type { Case } from "./cases.ts";
 import { isObject, type Py, type PyObject } from "./pyjson.ts";
 import { pluginsHelpAtCapture } from "../plugins-help.ts";
 import { stripEnvelopeRemedies } from "../remedy-strip.ts";
+import { EVENTS_CLOSED } from "../../src/automation-cli.ts";
+import { CLOSED } from "../../src/connection.ts";
+import { NOT_REACHABLE } from "../../src/control.ts";
 import { codePointCount } from "../../src/util/codepoints.ts";
 
 const FROZEN = join(import.meta.dir, "fixtures", "frozen");
@@ -32,6 +35,8 @@ export const RULES: Record<string, string> = {
   "manifest-v3": "manifest 3 is now validated rather than refused as needing a newer Ardia (src/plugin-v3.ts)",
   "stale-schema-ceiling":
     "a plugin.schema.json an older Ardia wrote can't state a manifest ceiling under 3 for a manifest of 3 or more, since this CLI checks manifest 3 itself, so a manifest 9 refusal says Ardia reads up to 3 where the capture said 1 (src/plugin-rules.ts)",
+  "events-closed":
+    "`ardia events` says that Ardia closed the connection when that happens after it subscribed, where the capture said Ardia isn't running (src/automation-cli.ts)",
   "skills-targets":
     "skills install now accepts additional coding-agent targets (t3-code, hermes, openclaw, herdr, orca); its --target help lines and invalid-choice list read as the captured five targets (src/skills.ts)",
 };
@@ -130,6 +135,9 @@ const SKILLS_TARGET_HELP_100_THEN =
 const SKILLS_TARGET_CHOICES_NOW = "(choose from 'claude-code', 'codex', 'cursor', 'general', 'herdr', 'hermes', 'openclaw', 'opencode', 'orca', 't3-code')";
 const SKILLS_TARGET_CHOICES_THEN = "(choose from 'claude-code', 'codex', 'cursor', 'general', 'opencode')";
 
+const EVENTS_CLOSED_NOW = `ardia: ${EVENTS_CLOSED}\n`;
+const EVENTS_CLOSED_THEN = `ardia: ${NOT_REACHABLE} (${CLOSED})\n`;
+
 function swapped(text: string): string {
   let out = text.includes(V3_LEGACY_CHECK_NOW) ? text.split(V3_LEGACY_CHECK_NOW).join(V3_LEGACY_CHECK_THEN) : text;
   out = out.split(STALE_SCHEMA_CEILING_NOW).join(STALE_SCHEMA_CEILING_THEN);
@@ -137,6 +145,7 @@ function swapped(text: string): string {
   out = out.split(SKILLS_TARGET_HELP_100_NOW).join(SKILLS_TARGET_HELP_100_THEN);
   out = out.split(SKILLS_TARGET_CHOICES_NOW).join(SKILLS_TARGET_CHOICES_THEN);
   out = pluginsHelpAtCapture(out);
+  out = out.split(EVENTS_CLOSED_NOW).join(EVENTS_CLOSED_THEN);
   for (const swap of frozenSwaps()) if (out.includes(swap.now)) out = out.split(swap.now).join(swap.then);
   return out;
 }
