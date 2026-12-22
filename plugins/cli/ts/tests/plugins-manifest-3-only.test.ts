@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { frontEnd } from "../src/argparse-cli.ts";
 import type { Args, Io } from "../src/cli-command.ts";
 import type { JsonObject } from "../src/json.ts";
 import { manifestProblems } from "../src/plugin-rules.ts";
@@ -280,4 +281,12 @@ describe("enable, disable, call and remove", () => {
     expect(await run("remove", { name: "tool" })).toMatchObject({ code: 0, out: "Removed tool." });
     expect(await run("remove", { name: "tool" })).toMatchObject({ code: 1, err: "ardia plugins remove: there's no plugin tool" });
   });
+});
+
+test("plugins --help says what current Ardia takes", () => {
+  const { stdout } = frontEnd(["plugins", "--help"], {}).result;
+  expect(stdout).toContain("Ardia only runs manifest 3");
+  expect(stdout).toContain("turn a plugin on (older Ardia only; else use Settings › Plugins)");
+  expect(stdout).not.toContain("plugin.schema.json");
+  expect(stdout).not.toContain("through Ardia when it's running");
 });
