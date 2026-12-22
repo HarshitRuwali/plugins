@@ -1,4 +1,4 @@
-const PLUGINS_COMMANDS_NOW =
+export const PLUGINS_COMMANDS_NOW =
   "  check      check plugin manifests; Ardia only runs manifest 3\n" +
   "  remove     remove a plugin\n" +
   "  enable     turn a plugin on (older Ardia only; else use Settings › Plugins)\n" +

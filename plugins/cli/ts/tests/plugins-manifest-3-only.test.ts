@@ -10,6 +10,7 @@ import { manifestProblems } from "../src/plugin-rules.ts";
 import { runPlugins } from "../src/plugins-cli.ts";
 import { loadJson } from "../src/util/json-decode.ts";
 import { FakeArdia } from "./fake-ardia.ts";
+import { PLUGINS_COMMANDS_NOW } from "./plugins-help.ts";
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-m3-"));
 const COMPACT = path.resolve(import.meta.dir, "..", "..", "..", "compact-command-bar");
@@ -284,9 +285,5 @@ describe("enable, disable, call and remove", () => {
 });
 
 test("plugins --help says what current Ardia takes", () => {
-  const { stdout } = frontEnd(["plugins", "--help"], {}).result;
-  expect(stdout).toContain("Ardia only runs manifest 3");
-  expect(stdout).toContain("turn a plugin on (older Ardia only; else use Settings › Plugins)");
-  expect(stdout).not.toContain("plugin.schema.json");
-  expect(stdout).not.toContain("through Ardia when it's running");
+  expect(frontEnd(["plugins", "--help"], {}).result.stdout).toContain(PLUGINS_COMMANDS_NOW);
 });
