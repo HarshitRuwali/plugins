@@ -255,6 +255,21 @@ test("a gone Ardia's control file is waited out even when a plain file blocks th
   expect(watch.slept.length).toBe(2);
 });
 
+test.skipIf(NOT_LINUX)("ardia browse waits for a missing socket beside a denied one", async () => {
+  const file = path.join(folder(installedDataDir()), "ArdiaControl.json");
+  writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", pid: process.pid }), { mode: 0o600 });
+  const candidates = announcePaths(file);
+  expect(candidates.length).toBe(2);
+  for (const denied of candidates) {
+    await refusingSocket(path.join(folder(path.dirname(denied)), "ArdiaControl.sock"));
+    const call = (candidate: string) => Promise.reject(new NotConnected(candidate === denied ? "connect EACCES" : "the control socket isn't there"));
+    const failure = await fromControl(file, null, call).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ControlMissing);
+    expect(messageOf(failure)).toContain("EACCES");
+    rmSync(denied);
+  }
+});
+
 test("ardia browse reports a denied connect at once", async () => {
   const file = controlFilePath(t.data, undefined, true);
   folder(path.dirname(file));

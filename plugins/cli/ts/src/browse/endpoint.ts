@@ -396,7 +396,7 @@ export async function fromControl(
     if (error instanceof NotConnected && absent.size === candidates.length) {
       throw new ControlMissing(`${missingControl(SOCKET_FILE, seen())} (${redact(error.message)})`);
     }
-    if ((error instanceof NotConnected && absent.size + unaccepted === candidates.length) || error.message === DEVTOOLS_NOT_UP) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
+    if ((error instanceof NotConnected && absent.size + unaccepted > 0) || error.message === DEVTOOLS_NOT_UP) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
     if (error.code === "refused") throw new EndpointError(`Ardia didn't let this program control it (${redact(error.message)})`);
     throw new EndpointError(`${NOT_REACHABLE} (${redact(error.message)})`);
   }
