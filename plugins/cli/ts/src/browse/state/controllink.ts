@@ -2,7 +2,7 @@ import net from "node:net";
 import { peerUid } from "../../libc.ts";
 import { uid } from "../../paths.ts";
 import { type Caller, PROTOCOL, wire } from "../daemon/announce.ts";
-import { type AppTabState, ControlRefused, controlSocket, MethodUnknown, NotConnected, socketProblem } from "./apptabs.ts";
+import { type AppTabState, connectFailure, ControlRefused, controlSocket, MethodUnknown, NotConnected, socketProblem } from "./apptabs.ts";
 import { record } from "./records.ts";
 
 export const LINK_OPEN_TIMEOUT = 5;
@@ -56,7 +56,7 @@ export class ControlLink {
           link.fail(error);
         },
       });
-      socket.on("error", (error) => link.fail(greeted ? new ControlRefused("unreachable", error.message) : new NotConnected(error.message)));
+      socket.on("error", (error) => link.fail(greeted ? new ControlRefused("unreachable", error.message) : connectFailure(error)));
       socket.on("close", () => link.fail(new ControlRefused("unreachable", "the control socket closed")));
       socket.on("data", (chunk: Buffer) => link.take(chunk));
       socket.once("connect", () => {
