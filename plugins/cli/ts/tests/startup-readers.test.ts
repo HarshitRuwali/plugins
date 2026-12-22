@@ -13,7 +13,7 @@ import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
 import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
 import { announcePaths } from "../src/browse/daemon/announce.ts";
-import { ControlRefused, NotConnected } from "../src/browse/state/apptabs.ts";
+import { ControlRefused, NotConnected, UnsafeSocket } from "../src/browse/state/apptabs.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
@@ -255,7 +255,7 @@ test("a gone Ardia's control file is waited out even when a plain file blocks th
   expect(watch.slept.length).toBe(2);
 });
 
-test.skipIf(NOT_LINUX)("ardia browse waits for a missing socket beside a denied one", async () => {
+test.skipIf(NOT_LINUX)("ardia browse waits for a socket that may still open beside a denied or blocked one", async () => {
   const file = path.join(folder(installedDataDir()), "ArdiaControl.json");
   writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", pid: process.pid }), { mode: 0o600 });
   const candidates = announcePaths(file);
@@ -266,6 +266,13 @@ test.skipIf(NOT_LINUX)("ardia browse waits for a missing socket beside a denied 
     const failure = await fromControl(file, null, call).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ControlMissing);
     expect(messageOf(failure)).toContain("EACCES");
+    for (const other of ["the control socket isn't there", "connect ECONNREFUSED"]) {
+      const blocked = (candidate: string) => Promise.reject(candidate === denied ? new UnsafeSocket() : new NotConnected(other));
+      const waited = await fromControl(file, null, blocked).catch((error: unknown) => error);
+      expect(waited).toBeInstanceOf(ControlMissing);
+      expect(messageOf(waited)).toContain("isn't a socket the user owns");
+    }
+    expect(await fromControl(file, null, () => Promise.reject(new UnsafeSocket())).catch((error: unknown) => error)).not.toBeInstanceOf(ControlMissing);
     rmSync(denied);
   }
 });
