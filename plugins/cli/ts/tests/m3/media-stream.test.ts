@@ -5,6 +5,7 @@ import { closeCaptures } from "../../src/browse/capture/close.ts";
 import { Screencast } from "../../src/browse/capture/screencast.ts";
 import { bindCommandLock, captureOf } from "../../src/browse/capture/store.ts";
 import { cmdStream, startStreamServer, STREAM_INPUT_BACKLOG, type Stream, streamInput } from "../../src/browse/capture/stream.ts";
+import { Cancelled, currentSignal, withSignal } from "../../src/browse/cdp/cancel.ts";
 import { FifoLock } from "../../src/browse/daemon/lock.ts";
 import { render } from "../../src/browse/daemon/render.ts";
 import { Float } from "../../src/json.ts";
@@ -320,12 +321,48 @@ describe("screenshot, pdf, diff, highlight", () => {
     });
   });
 
-  test("pdf prints with backgrounds and writes the file", async () => {
+  test("pdf prints with backgrounds, honors --format and CSS @page size, and writes the file", async () => {
     const { browser, ctx } = rig((method) => (method === "Page.printToPDF" ? { data: Buffer.from("%PDF-1.4").toString("base64") } : undefined));
     expect((await cmdPdf(ctx, ["out/page.pdf", "--landscape"])).text).toBe("✓ PDF saved to out/page.pdf");
     expect(fs.readFileSync(ctx.path("out/page.pdf"), "utf8")).toBe("%PDF-1.4");
-    expect(browser.sent.find((entry) => entry.method === "Page.printToPDF")?.params).toEqual({ printBackground: true, landscape: true });
+    const sentSince = (start: number) => browser.sent.slice(start).filter((entry) => entry.method === "Page.printToPDF" || String(entry.params["functionDeclaration"]).includes("ardiaLandscape"));
+    const printed = () => browser.sent.findLast((entry) => entry.method === "Page.printToPDF")?.params;
+    expect(printed()).toEqual({ printBackground: true, landscape: true });
+    const [on, print, off] = sentSince(0);
+    expect(String(on?.params["functionDeclaration"])).toContain("size: landscape !important");
+    expect(print?.method).toBe("Page.printToPDF");
+    expect(String(off?.params["functionDeclaration"])).toContain("!sheet.ardiaLandscape");
+    const beforePortrait = browser.sent.length;
+    expect((await cmdPdf(ctx, ["out/css.pdf"])).text).toBe("✓ PDF saved to out/css.pdf");
+    expect(printed()).toEqual({ printBackground: true, landscape: false, preferCSSPageSize: true });
+    expect((await cmdPdf(ctx, ["out/a4.pdf", "--format", "A4"])).text).toBe("✓ PDF saved to out/a4.pdf");
+    expect(printed()).toEqual({ printBackground: true, landscape: false, paperWidth: 8.27, paperHeight: 11.7 });
+    expect(sentSince(beforePortrait).map((entry) => entry.method)).toEqual(["Page.printToPDF", "Page.printToPDF"]);
+    expect((await cmdPdf(ctx, ["out/a4-land.pdf", "--format", "a4", "--landscape"])).text).toBe("✓ PDF saved to out/a4-land.pdf");
+    expect(printed()).toEqual({ printBackground: true, landscape: true, paperWidth: 8.27, paperHeight: 11.7 });
+    const beforeLedger = browser.sent.length;
+    await cmdPdf(ctx, ["out/ledger.pdf", "--format", "ledger"]);
+    expect(printed()).toEqual({ printBackground: true, landscape: false, paperWidth: 17, paperHeight: 11 });
+    expect(sentSince(beforeLedger).map((entry) => entry.method)).toEqual(["Runtime.callFunctionOn", "Page.printToPDF", "Runtime.callFunctionOn"]);
+    await expect(cmdPdf(ctx, ["out/bad.pdf", "--format", "B5"])).rejects.toThrow("--format takes letter, legal, tabloid, ledger, a0, a1, a2, a3, a4, a5, a6");
+    await expect(cmdPdf(ctx, ["out/bad.pdf", "--format", "constructor"])).rejects.toThrow("--format takes letter, legal, tabloid, ledger, a0, a1, a2, a3, a4, a5, a6");
     await expect(cmdPdf(ctx, [])).rejects.toThrow("Usage: ardia browse pdf <path>");
+  });
+
+  test("a landscape pdf that fails or is cancelled still removes its sheet, outside the cancelled request", async () => {
+    for (const cancel of [false, true]) {
+      const controller = new AbortController();
+      const cleanup: (AbortSignal | null)[] = [];
+      const { ctx } = rig((method, params) => {
+        if (String(params["functionDeclaration"]).includes("!sheet.ardiaLandscape")) cleanup.push(currentSignal());
+        if (method !== "Page.printToPDF") return undefined;
+        if (cancel) controller.abort();
+        return new Error("print failed");
+      });
+      await expect(withSignal(controller.signal, () => cmdPdf(ctx, ["out/fails.pdf", "--landscape"]))).rejects.toThrow(cancel ? new Cancelled() : "print failed");
+      expect(cleanup).toEqual([null]);
+      expect(fs.existsSync(ctx.path("out/fails.pdf"))).toBe(false);
+    }
   });
 
   test("diff screenshot compares with the baseline and writes the diff image", async () => {
