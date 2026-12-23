@@ -20,6 +20,7 @@ import { isSpace, isWhitespace, joinedWords, splitlines, strip, trimSpace, trimS
 import { casefold, decimalValue, isDigitCode, isPrintableCode, isWordCode } from "../src/util/unicode.ts";
 import { hostnameOf, parseQsl, portOf, quote, quotePlus, unquotePlus, urljoin, urlsplit } from "../src/util/url.ts";
 import { compareValues, deepCopy, iterateOrEmpty, scalarText, truthy, valuesEqual } from "../src/util/values.ts";
+import { plainDecimal, unitMillis } from "../src/util/duration.ts";
 
 function thrown(run: () => unknown): Error {
   try {
@@ -270,4 +271,17 @@ describe("os-errors and exceptions", () => {
     expect(nameOf("a/b/.")).toBe("b");
     expect(new PythonError("TypeError", "bad").message).toBe("TypeError: bad");
   });
+});
+
+test("a unit is only read where one is written, so a bare number never changes meaning", () => {
+  expect(unitMillis("500ms")).toBe(500);
+  expect(unitMillis(" 1.5s ")).toBe(1500);
+  expect(unitMillis("2m")).toBe(120_000);
+  expect(unitMillis("1.001s")).toBe(1001);
+  expect(unitMillis("0.07m")).toBe(4200);
+  expect(unitMillis("1.0005s")).toBe(1000.5);
+  expect(unitMillis("0.25ms")).toBe(0.25);
+  expect(plainDecimal("1.50")).toBe("1.50");
+  expect(plainDecimal("1.")).toBeUndefined();
+  for (const bare of ["500", "", "ms", "s", "5h", "1e3s", "-5s", "5 s", ".5s", "5.s", undefined, null, 500, true]) expect(unitMillis(bare)).toBeUndefined();
 });

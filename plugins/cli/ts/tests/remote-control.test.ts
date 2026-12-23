@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import "./libc-loaded.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   openRemoteSession,
   parsePairingUri,
   RemoteCallError,
+  remoteControl,
   remoteControlCall,
   RemoteCryptoSession,
   resolveRemoteHost,
@@ -26,6 +27,14 @@ import {
 import { call as controlCall, ControlFailure, withSession } from "../src/control.ts";
 import { Io } from "../src/cli-command.ts";
 import { runPlugins } from "../src/plugins-cli.ts";
+
+beforeAll(() => {
+  remoteControl.available = true;
+});
+
+afterAll(() => {
+  remoteControl.available = false;
+});
 
 describe("Remote Control pairing, store, and CLI host commands", () => {
   test("pairing URI round-trip and insecure relay rejection", () => {

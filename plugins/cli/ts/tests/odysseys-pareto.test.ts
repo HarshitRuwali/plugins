@@ -253,7 +253,7 @@ describe("script actions take Playwright's { timeout }", () => {
     }
   });
 
-  test("a timeout that isn't a positive number of milliseconds up to 10 minutes is a TypeError, and nothing runs", async () => {
+  test("a timeout that isn't a positive time up to 10 minutes is a TypeError, and nothing runs", async () => {
     const { calls, restore } = recordCalls();
     try {
       const tries = ["0", "-5", "NaN", "Infinity", '"15000"', "600001", "null && 0 || {}"];
@@ -269,7 +269,7 @@ describe("script actions take Playwright's { timeout }", () => {
         const errors = [];
         for (const act of [
           () => page.keyboard.press("Enter", { timeout: 0 }),
-          () => page.mouse.wheel(0, 100, { timeout: "5s" }),
+          () => page.mouse.wheel(0, 100, { timeout: "soon" }),
           () => page.scroll("down", 100, { timeout: 0 }),
         ]) {
           try { await act(); } catch (e) { errors.push(e.name); }

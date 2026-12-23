@@ -853,9 +853,65 @@ function openedAppTab(reply: unknown): string | null {
   return Array.isArray(tabs) && typeof tabs[0] === "string" && tabs[0] ? tabs[0] : null;
 }
 
+function profileRefusal(error: ControlRefused): BrowseError {
+  if (error.code === "unreachable" || error.code === "not_connected") {
+    return new BrowseError("--profile needs a running Ardia with control enabled (not available over plain --port/--ws)", null, "policy_refused");
+  }
+  if (error.code === "unknown_method") {
+    return new BrowseError("This Ardia doesn't support opening tabs by profile yet; update Ardia", null, "ardia_too_old");
+  }
+  return new BrowseError(error.message, null, error.code === "refused" ? "policy_refused" : "failed");
+}
+
+type ProfileRow = { id: string; name: string };
+
+function profileRows(listed: unknown): ProfileRow[] | null {
+  if (!Array.isArray(listed)) return null;
+  const rows: ProfileRow[] = [];
+  for (const item of listed) {
+    const row = record(item);
+    if (typeof row["id"] === "string" && row["id"] !== "") rows.push({ id: row["id"], name: typeof row["name"] === "string" ? row["name"] : "" });
+  }
+  return rows;
+}
+
+function profileLabel(row: ProfileRow): string {
+  return `${row.name.replace(/\s+/gu, " ")} (${row.id})`;
+}
+
+function pickProfile(rows: ProfileRow[], typed: string): string {
+  if (rows.some((row) => row.id === typed)) return typed;
+  const exact = rows.filter((row) => row.name === typed);
+  const lower = typed.toLowerCase();
+  const named = exact.length > 0 ? exact : rows.filter((row) => row.name.toLowerCase() === lower);
+  if (named.length === 1) return (named[0] as ProfileRow).id;
+  if (named.length > 1) {
+    throw new BrowseError(
+      `${named.length} Ardia profiles are named "${typed}": ${named.map(profileLabel).join(", ")}. Use the id of the one you want`,
+      { profiles: named },
+      "ambiguous",
+    );
+  }
+  const known = rows.length > 0 ? rows.map(profileLabel).join(", ") : "none";
+  throw new BrowseError(`No Ardia profile named "${typed}" (profiles: ${known})`, { profiles: rows }, "not_found");
+}
+
+async function profileIdFor(state: AppTabState, typed: string): Promise<string> {
+  let listed: unknown;
+  try {
+    listed = await appCall(state, "profiles.list", null, WINDOWS_TIMEOUT);
+  } catch (error) {
+    if (error instanceof ControlRefused) return typed;
+    throw error;
+  }
+  const rows = profileRows(listed);
+  return rows === null ? typed : pickProfile(rows, typed);
+}
+
 export async function openProfileTab(state: AppTabState, profile: string): Promise<string> {
+  const profileId = await profileIdFor(state, profile);
   let reply: unknown;
-  const opening = appCall(state, "apply", { ops: [{ op: "open", urls: ["about:blank"], profile, activate: false }] }, WINDOWS_TIMEOUT * 2, null);
+  const opening = appCall(state, "apply", { ops: [{ op: "open", urls: ["about:blank"], profile: profileId, activate: false }] }, WINDOWS_TIMEOUT * 2, null);
   try {
     reply = await untilCancelled(opening);
   } catch (error) {
@@ -868,19 +924,17 @@ export async function openProfileTab(state: AppTabState, profile: string): Promi
         () => {},
       );
     }
-    if (error instanceof ControlRefused) {
-      if (error.code === "unreachable" || error.code === "not_connected") {
-        throw new BrowseError("--profile needs a running Ardia with control enabled (not available over plain --port/--ws)", null, "policy_refused");
-      }
-      if (error.code === "unknown_method") {
-        throw new BrowseError("This Ardia doesn't support opening tabs by profile yet; update Ardia", null, "ardia_too_old");
-      }
-      throw new BrowseError(error.message, null, error.code === "refused" ? "policy_refused" : "not_found");
-    }
+    if (error instanceof ControlRefused) throw profileRefusal(error);
     throw error;
   }
   const appTabId = openedAppTab(reply);
-  if (appTabId === null) throw new BrowseError(`Ardia didn't return a tab id when opening in profile ${profile}`, null, "failed");
+  if (appTabId === null) {
+    const refusal = record(record(reply)["error"]);
+    if (record(reply)["ok"] === false && typeof refusal["message"] === "string" && refusal["message"] !== "") {
+      throw new BrowseError(refusal["message"], null, refusal["code"] === "no_window" ? "not_found" : "failed");
+    }
+    throw new BrowseError(`Ardia didn't return a tab id when opening in profile ${profile}`, null, "failed");
+  }
   await appCall(state, "apply", { ops: [{ op: "tab.wake", tabs: [appTabId] }] }, WINDOWS_TIMEOUT).catch(() => null);
   return appTabId;
 }

@@ -1161,133 +1161,24 @@ describe("edge-case regressions", () => {
     expect(ctx.state.hadTab).toBe(true);
   });
 
-  test("widened DIFF_SCOPES auto-diff repeat bare snapshot, -c, and --fold with matching --full hint and respect --full opt-out", async () => {
-    let renameIndex = -1;
+  test("a repeated plain snapshot, -c, -u and --fold print the whole page again, as they did in 0.11.0", async () => {
     const { ctx } = rig((method) => {
-      if (method === "Accessibility.getFullAXTree") return { nodes: listAxNodes(8, renameIndex, "Open item edited") };
+      if (method === "Accessibility.getFullAXTree") return { nodes: listAxNodes(8, -1, "") };
       if (method === "DOM.describeNode") return { node: { nodeName: "DIV" } };
       if (method === "Runtime.callFunctionOn") return { result: { value: null } };
       return undefined;
     });
-
-    ctx.state.commandsRun = 1;
-    const bare1 = await cmdSnapshot(ctx, []);
-    expect((bare1.data as Record<string, unknown>)["diff"]).toBeUndefined();
-
-    ctx.state.commandsRun = 2;
-    const bare2 = await cmdSnapshot(ctx, []);
-    expect(bare2.text).toContain("snapshot (no changes since your snapshot 1 command ago");
-    expect(bare2.text).toContain("`snapshot --full` lists everything");
-    expect((bare2.data as Record<string, unknown>)["diff"]).toBeDefined();
-
-    renameIndex = 1;
-    ctx.state.commandsRun = 3;
-    const bare3 = await cmdSnapshot(ctx, []);
-    expect(bare3.text).toContain("snapshot (changes since your snapshot 1 command ago");
-    expect(bare3.text).toContain("Open item edited");
-    expect((bare3.data as Record<string, unknown>)["diff"]).toBeDefined();
-
-    ctx.state.commandsRun = 4;
-    const fullCtx = new Ctx(ctx.state, { ...ctx.options, full: true }, ctx.cwd, ctx.env, null, "snapshot");
-    const bareFull = await cmdSnapshot(fullCtx, []);
-    expect((bareFull.data as Record<string, unknown>)["diff"]).toBeUndefined();
-    expect(bareFull.text).toContain("Open item number 1");
-
-    ctx.state.commandsRun = 5;
-    const compact1 = await cmdSnapshot(ctx, ["-c"]);
-    expect((compact1.data as Record<string, unknown>)["diff"]).toBeUndefined();
-    ctx.state.commandsRun = 6;
-    const compact2 = await cmdSnapshot(ctx, ["-c"]);
-    expect(compact2.text).toContain("snapshot -c (no changes since your snapshot 1 command ago");
-    expect(compact2.text).toContain("`snapshot -c --full` lists everything");
-
-    ctx.state.commandsRun = 7;
-    const fold1 = await cmdSnapshot(ctx, ["--fold"]);
-    expect((fold1.data as Record<string, unknown>)["diff"]).toBeUndefined();
-    ctx.state.commandsRun = 8;
-    const fold2 = await cmdSnapshot(ctx, ["--fold"]);
-    expect(fold2.text).toContain("snapshot --fold (no changes since your snapshot 1 command ago");
-    expect(fold2.text).toContain("`snapshot --fold --full` lists everything");
-  });
-
-  test("snapshot --diff-new does not poison snapshotsShown, and diffAgainst catches non-ref indentation moves and aligns data.unchanged", async () => {
-    const { ctx } = rig((method) => {
-      if (method === "Accessibility.getFullAXTree") return { nodes: listAxNodes(6, -1, "") };
-      if (method === "DOM.describeNode") return { node: { nodeName: "DIV" } };
-      if (method === "Runtime.callFunctionOn") return { result: { value: null } };
-      return undefined;
-    });
-
-    ctx.state.commandsRun = 1;
-    await cmdSnapshot(ctx, ["--diff-new"]);
-    ctx.state.commandsRun = 2;
-    const firstFull = await cmdSnapshot(ctx, []);
-    expect((firstFull.data as Record<string, unknown>)["diff"]).toBeUndefined();
-
-    ctx.state.commandsRun = 3;
-    await cmdSnapshot(ctx, ["--diff-new"]);
-    ctx.state.commandsRun = 4;
-    const secondSnap = await cmdSnapshot(ctx, []);
-    expect((secondSnap.data as Record<string, unknown>)["diff"]).toBeDefined();
-    expect(secondSnap.text).toContain("since your snapshot 2 commands ago");
-
-    const baseListed = [
-      { ref: null, key: 'heading "Catalog"', text: '- heading "Catalog"' },
-      { ref: null, key: 'paragraph "Moved note"', text: '  - paragraph "Moved note"' },
-      { ref: "e1", key: 'button "Buy 1"', text: '- button "Buy 1" [ref=e1]' },
-      { ref: "e2", key: 'button "Buy 2"', text: '- button "Buy 2" [ref=e2]' },
-      { ref: "e3", key: 'button "Buy 3"', text: '- button "Buy 3" [ref=e3]' },
-      { ref: "e4", key: 'button "Buy 4"', text: '- button "Buy 4" [ref=e4]' },
-      { ref: "e5", key: 'button "Buy 5"', text: '- button "Buy 5" [ref=e5]' },
-      { ref: "e6", key: 'button "Buy 6"', text: '- button "Buy 6" [ref=e6]' },
-    ];
-    const before: ShownSnapshot = {
-      target: "T1",
-      instance: null,
-      frame: "main",
-      loader: "L1",
-      mainLoader: "L1",
-      navigations: 0,
-      scope: "",
-      command: 1,
-      url: "https://shop.example/",
-      title: "Shop",
-      listed: baseListed,
-    };
-    const movedListed = baseListed.map((item, idx) =>
-      idx === 1 ? { ...item, text: '    - paragraph "Moved note"' } : item,
-    );
-    const fullMoved = movedListed.map((item) => item.text).join("\n");
-    const movedDiff = diffAgainst(before, movedListed, fullMoved, 2, "https://shop.example/");
-    expect(movedDiff).not.toBeNull();
-    expect(movedDiff?.text).toContain("snapshot (changes since your snapshot 1 command ago");
-    expect(movedDiff?.text).toContain('+ paragraph "Moved note"');
-    expect(movedDiff?.text).toContain('- paragraph "Moved note"');
-    expect(movedDiff?.data["unchanged"]).toBe(7);
-    expect(movedDiff?.text).toContain("7 lines unchanged (6 refs still valid)");
-
-    const fullSame = baseListed.map((item) => item.text).join("\n");
-    const sameDiff = diffAgainst(before, baseListed, fullSame, 2, "https://shop.example/");
-    expect(sameDiff?.data["unchanged"]).toBe(8);
-    expect(sameDiff?.text).toContain("all 8 lines unchanged (6 refs still valid)");
-
-    const accountsBefore: ShownSnapshot = {
-      ...before,
-      listed: [
-        { ref: null, key: 'heading "Checking"', text: '- heading "Checking"' },
-        { ref: null, key: 'paragraph "Balance: $100"', text: '  - paragraph "Balance: $100"' },
-        { ref: null, key: 'heading "Savings"', text: '- heading "Savings"' },
-        { ref: null, key: 'paragraph "Balance: $200"', text: '  - paragraph "Balance: $200"' },
-      ],
-    };
-    const accountsSwapped = [
-      { ref: null, key: 'heading "Checking"', text: '- heading "Checking"' },
-      { ref: null, key: 'paragraph "Balance: $200"', text: '  - paragraph "Balance: $200"' },
-      { ref: null, key: 'heading "Savings"', text: '- heading "Savings"' },
-      { ref: null, key: 'paragraph "Balance: $100"', text: '  - paragraph "Balance: $100"' },
-    ];
-    expect(
-      diffAgainst(accountsBefore, accountsSwapped, accountsSwapped.map((item) => item.text).join("\n"), 2, "https://shop.example/"),
-    ).toBeNull();
+    for (const flags of [[], ["-c"], ["-u"], ["--fold"], ["-c", "--fold"], ["-i", "-c"], ["-i", "-u"]]) {
+      ctx.state.commandsRun += 1;
+      const first = await cmdSnapshot(ctx, flags);
+      ctx.state.commandsRun += 1;
+      const second = await cmdSnapshot(ctx, flags);
+      expect(second.text, flags.join(" ")).toBe(first.text as string);
+      expect((second.data as Record<string, unknown>)["diff"]).toBeUndefined();
+    }
+    ctx.state.commandsRun += 1;
+    await cmdSnapshot(ctx, ["-i"]);
+    ctx.state.commandsRun += 1;
+    expect((await cmdSnapshot(ctx, ["-i"])).text).toContain("snapshot -i (no changes since your snapshot 1 command ago");
   });
 });

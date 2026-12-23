@@ -70,6 +70,7 @@
     return slot;
   };
   let currentTarget = null;
+  const tabDefaults = { profile: null, container: null };
   const clearSlot = (key, requestId) => {
     const slot = receiptSlot(key);
     slot.epoch += 1;
@@ -225,9 +226,14 @@
     return out;
   };
   const MAX_STEP_TIMEOUT_MS = 600000;
+  const UNIT_TIME = /^\s*([0-9]+(?:\.[0-9]+)?)(ms|s|m)\s*$/;
+  const millisOf = (value) => {
+    const found = typeof value === "string" ? UNIT_TIME.exec(value) : null;
+    return found === null ? value : Number((Number(found[1]) * (found[2] === "ms" ? 1 : found[2] === "s" ? 1000 : 60000)).toPrecision(15));
+  };
   const stepTimeout = (options, label) => {
     if (!plainObject(options) || options.timeout === undefined || options.timeout === null) return null;
-    const ms = options.timeout;
+    const ms = millisOf(options.timeout);
     if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0 || ms > MAX_STEP_TIMEOUT_MS) {
       throw new TypeError(`${label} takes timeout as milliseconds above 0 and up to ${MAX_STEP_TIMEOUT_MS}, not ${typeof ms === "string" ? JSON.stringify(ms) : String(ms)}`);
     }
@@ -987,7 +993,7 @@
         argv.push(...flags(opts, { format: "--format", landscape: "--landscape" }));
         return pBrowse(argv).then((answer) => answer.data);
       },
-      waitForTimeout: (ms) => request("sleep", bind({ ms: Number(ms) || 0 })).then(() => undefined),
+      waitForTimeout: (ms) => request("sleep", bind({ ms: Number(millisOf(ms)) || 0 })).then(() => undefined),
       waitForFunction: (fn, argOrOpts, maybeOpts) => {
         let expr;
         let opts;
@@ -1209,7 +1215,7 @@
       const has = (value) => fold(value).includes(fold(wanted));
       const receipt = slot.receipt;
       if (!options.selector && receipt && has(receipt.changedText)) return true;
-      const deadline = Date.now() + Math.min(Math.max(Number(options.timeout) || 0, 0), 600000);
+      const deadline = Date.now() + Math.min(Math.max(Number(millisOf(options.timeout)) || 0, 0), 600000);
       let seen = "";
       for (;;) {
         seen = String((options.selector ? await pApi.innerText(options.selector) : await pBrowse("get", "text", "body").then(data("text"))) || "");
@@ -1351,7 +1357,7 @@
       const name = String(event ?? "");
       if (!WAIT_EVENTS.includes(name)) throw new TypeError(`page.waitForEvent() takes ${WAIT_EVENTS.map((item) => JSON.stringify(item)).join(", ")}, like page.waitForEvent("popup")`);
       const opts = typeof options === "function" ? { predicate: options } : typeof options === "number" ? { timeout: options } : plainObject(options) ? options : {};
-      const limit = Number(opts.timeout);
+      const limit = Number(millisOf(opts.timeout));
       const span = Number.isFinite(limit) && limit > 0 ? limit : WAIT_EVENT_DEFAULT_MS;
       const deadline = Date.now() + span;
       const expired = () => {
@@ -1411,7 +1417,7 @@
       },
       form: async (options) => {
         options = typeof options === "string" || isLocator(options) ? { selector: options } : plainObject(options) ? options : {};
-        const answer = await pBrowse("form", ...flags(options, { selector: "-s", all: "--all", noScroll: "--no-scroll" }));
+        const answer = await pBrowse("form", ...flags(options, { selector: "-s", all: "--all", scroll: "--scroll", noScroll: "--no-scroll" }));
         const facts = plainObject(answer.data) ? answer.data : {};
         return { text: answer.text, fields: facts.fields || [], submits: facts.submits || [], count: facts.count ?? 0, more: Boolean(facts.more), url: facts.url ?? null };
       },
@@ -1475,7 +1481,7 @@
             else if (action === "read") value = await pApi.read(step.options);
             else if (action === "query") value = await pApi.query(step.selector, step.options);
             else if (action === "evaluate") value = await pApi.evaluate(step.fn ?? step.expression, ...(Array.isArray(step.args) ? step.args : []));
-            else if (action === "sleep") value = await sleep(Number(step.ms) || 0);
+            else if (action === "sleep") value = await sleep(step.ms);
             else throw new TypeError(`page.runPlan(): unknown step action "${action}"`);
             if (step.expect !== undefined && action !== "assertText") {
               await assertText(step.expect, plainObject(step.expectOptions) ? step.expectOptions : undefined);
@@ -1499,8 +1505,8 @@
           if (!Number.isFinite(parsedMax) || parsedMax < 1) throw new TypeError("page.paginateAll(): maxPages must be at least 1");
         }
         const maxPages = Math.max(1, Math.min(100, Math.trunc(options.maxPages === undefined ? 10 : Number(options.maxPages))));
-        const waitMs = Math.max(0, Math.min(30_000, Number(options.waitMs) || 0));
-        const changeTimeoutMs = Math.max(0, Math.min(30_000, options.changeTimeoutMs === undefined ? 2000 : Number(options.changeTimeoutMs) || 0));
+        const waitMs = Math.max(0, Math.min(30_000, Number(millisOf(options.waitMs)) || 0));
+        const changeTimeoutMs = Math.max(0, Math.min(30_000, options.changeTimeoutMs === undefined ? 2000 : Number(millisOf(options.changeTimeoutMs)) || 0));
         const extract = options.extract;
         const nextSpec = options.next;
         if (!extract) throw new TypeError("page.paginateAll() requires an extract selector, { selector, fields }, or function");
@@ -1628,7 +1634,7 @@
     if (tracker) pageTrackers.set(proxy, tracker);
     return proxy;
   };
-  const sleep = (ms) => request("sleep", { ms: Number(ms) || 0 }).then(() => undefined);
+  const sleep = (ms) => request("sleep", { ms: Number(millisOf(ms)) || 0 }).then(() => undefined);
   const tabIdOf = (tab) => String(plainObject(tab) || isPageHandle(tab) ? tab.tabId ?? tab.id ?? tab.targetId ?? "" : tab);
   const tabTargetOrId = (tab) => String(plainObject(tab) || isPageHandle(tab) ? tab.targetId ?? tab.tabId ?? tab.id ?? "" : tab);
   const dropManaged = (tab) => {
@@ -1715,7 +1721,7 @@
         return true;
       });
     } else {
-      throw new TypeError("closeTabs() takes an array of tabs or { keep: [...] }");
+      targets = [...managedTabs.values()];
     }
     if (targets.length === 0) return [];
     const settled = await closeSettled(targets);
@@ -1781,7 +1787,7 @@
     const argv = ["tab", "new"];
     if (resolved !== null && !resolved.startsWith("-")) argv.push(resolved);
     if (opts.label) argv.push("--label", String(opts.label));
-    const profile = opts.profile ?? (typeof state.profile === "string" && state.profile !== "" ? state.profile : null);
+    const profile = opts.profile ?? tabDefaults.profile;
     if (profile) argv.push("--profile", String(profile));
     if (opts.background === true) argv.push("--background");
     if (opts.lean === true) argv.push("--lean");
@@ -1817,9 +1823,9 @@
     const opts = plainObject(options) ? options : {};
     const resolved = await absolute(url);
     const all = await listTabs();
-    const rawProfile = opts.profile ?? (typeof state.profile === "string" && state.profile !== "" ? state.profile : null);
+    const rawProfile = opts.profile ?? tabDefaults.profile;
     const wantedProfile = rawProfile ? String(rawProfile).toLowerCase() : null;
-    const rawContainer = opts.container ?? (typeof state.container === "string" && state.container !== "" ? state.container : null);
+    const rawContainer = opts.container ?? tabDefaults.container;
     const wantedContainer = rawContainer ? String(rawContainer).toLowerCase() : null;
     const match = all.find((t) => {
       if (typeof t.url !== "string" || !sameExactUrl(t.url, resolved)) return false;
@@ -2370,9 +2376,6 @@
   define("btoa", (value) => base64("btoa", value));
   define("structuredClone", (value) => structuredCloneValue(value));
   define("openTab", openTab);
-  define("openOrAttachTab", openOrAttachTab);
-  define("focusTab", focusTab);
-  define("checkLayout", checkLayout);
   define("openTabs", openTabs);
   define("withTab", withTab);
   define("withTabs", withTabs);
@@ -2382,7 +2385,6 @@
   define("closeTab", closeTab);
   define("closeTabs", closeTabs);
   define("closeAllTabs", closeTabs);
-  define("keepTabs", keepTabs);
   define("attachTab", attachTab);
   define("attachBrowserTab", attachTab);
   define("attachActiveTab", attachActiveTab);
@@ -2391,6 +2393,10 @@
   define("annotatedScreenshot", annotatedScreenshot);
   define("readUrls", readUrls);
   define("parseReceipt", parseReceipt);
+  define("__ardiaTabDefaults__", (profile, container) => {
+    tabDefaults.profile = typeof profile === "string" && profile !== "" ? profile : null;
+    tabDefaults.container = typeof container === "string" && container !== "" ? container : null;
+  });
   if (REPL) {
     define("__ardiaReplCapture__", (fn) => { replCapture = typeof fn === "function" ? fn : null; });
     define("__ardiaReplInit__", (names) => {
@@ -2413,7 +2419,9 @@
   }
   Object.defineProperty(globalThis, "state", { value: JSON.parse(config.state), writable: true, configurable: false, enumerable: false });
   const BUILTIN = new Set(Reflect.ownKeys(globalThis));
-  const SHADOWABLE = new Set(["snapshot", "display", "tabs", "cdp"]);
+  const YIELDING = { openOrAttachTab, focusTab, checkLayout, keepTabs };
+  const SHADOWABLE = new Set(["snapshot", "display", "tabs", "cdp", ...Object.keys(YIELDING)]);
+  for (const name of Object.keys(YIELDING)) Object.defineProperty(globalThis, name, { value: YIELDING[name], writable: true, configurable: true, enumerable: false });
   Object.defineProperty(globalThis, "snapshot", { value: snapshot, writable: true, configurable: true, enumerable: false });
   Object.defineProperty(globalThis, "display", { value: display, writable: true, configurable: true, enumerable: false });
   Object.defineProperty(globalThis, "cdp", { value: (method, params, options) => page.cdp(method, params, options), writable: true, configurable: true, enumerable: false });

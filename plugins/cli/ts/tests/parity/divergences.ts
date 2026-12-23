@@ -38,7 +38,7 @@ export const RULES: Record<string, string> = {
   "events-closed":
     "`ardia events` says that Ardia closed the connection when that happens after it subscribed, where the capture said Ardia isn't running (src/automation-cli.ts)",
   "skills-targets":
-    "skills install now accepts additional coding-agent targets (t3-code, hermes, openclaw, herdr, orca); its --target help lines and invalid-choice list read as the captured five targets (src/skills.ts)",
+    "skills install now accepts additional coding-agent targets (t3-code, hermes, openclaw, herdr, orca); its --target help lines, folder rows, --auto list and invalid-choice list read as the captured five targets (src/skills.ts)",
 };
 
 const LINUX_OFFLINE = 'ardia: Ardia isn\'t running, or "Let the ardia command control Ardia" is off in Settings.';
@@ -135,6 +135,19 @@ const SKILLS_TARGET_HELP_100_THEN =
 const SKILLS_TARGET_CHOICES_NOW = "(choose from 'claude-code', 'codex', 'cursor', 'general', 'herdr', 'hermes', 'openclaw', 'opencode', 'orca', 't3-code')";
 const SKILLS_TARGET_CHOICES_THEN = "(choose from 'claude-code', 'codex', 'cursor', 'general', 'opencode')";
 
+const SKILLS_TARGET_ROWS_NOW =
+  "  t3-code       ~/.t3/skills                ./.t3/skills\n" +
+  "  hermes        ~/.hermes/skills            ./.hermes/skills\n" +
+  "  openclaw      ~/.openclaw/skills          ./.openclaw/skills\n" +
+  "  herdr         ~/.herdr/skills             ./.herdr/skills\n" +
+  "  orca          ~/.orca/skills              ./.orca/skills\n";
+const SKILLS_AUTO_NOW =
+  "(Claude Code, Codex, Cursor, opencode, T3 Code, Hermes, OpenClaw, Herdr, Orca; general when none is), never over a\n" +
+  "folder ardia didn't write, and not again where the user removed it.\n";
+const SKILLS_AUTO_THEN =
+  "(Claude Code, Codex, Cursor, opencode; general when none is), never over a folder ardia didn't write, and not again where\n" +
+  "the user removed it.\n";
+
 const EVENTS_CLOSED_NOW = `ardia: ${EVENTS_CLOSED}\n`;
 const EVENTS_CLOSED_THEN = `ardia: ${NOT_REACHABLE} (${CLOSED})\n`;
 
@@ -145,6 +158,8 @@ function swapped(text: string): string {
   out = out.split(SKILLS_TARGET_HELP_100_NOW).join(SKILLS_TARGET_HELP_100_THEN);
   out = out.split(SKILLS_TARGET_CHOICES_NOW).join(SKILLS_TARGET_CHOICES_THEN);
   out = pluginsHelpAtCapture(out);
+  out = out.split(SKILLS_TARGET_ROWS_NOW).join("");
+  out = out.split(SKILLS_AUTO_NOW).join(SKILLS_AUTO_THEN);
   out = out.split(EVENTS_CLOSED_NOW).join(EVENTS_CLOSED_THEN);
   for (const swap of frozenSwaps()) if (out.includes(swap.now)) out = out.split(swap.now).join(swap.then);
   return out;

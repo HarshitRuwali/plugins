@@ -13,7 +13,7 @@ import { Cancelled, currentSignal, withSignal } from "../cdp/cancel.ts";
 import { BrowseError, ConnectionLost, Unreachable } from "../daemon-errors.ts";
 import { type Endpoint, EndpointError, resolve, resolveInstance } from "../endpoint.ts";
 import { BEHIND_SCRIPT_WAIT, commandLimit, QUEUE_WAIT, queueWait } from "../limits.ts";
-import { active, answerFields, begin, failedStep, flag, type Metrics } from "../metrics.ts";
+import { active, answerFields, begin, failedStep, flag, bareTimeNote, type Metrics } from "../metrics.ts";
 import { browseDir, closeFd, listNames, openPrivateDirAt, PathError, sameSocket, type SocketId, socketIsOurs, takeLock, unlinkQuietly, writePrivateJson } from "../paths.ts";
 import * as temptabs from "../state/temptabs.ts";
 import { wallSeconds } from "../tokens.ts";
@@ -727,6 +727,7 @@ export class Daemon {
     const extra = answerFields(metrics);
     const requestOptions = record(request["options"]);
     const asJson = Boolean(requestOptions["json"]);
+    if (!asJson && metrics !== undefined) err = bareTimeNote(metrics.bareTimes) + err;
     const rawCmd = Array.isArray(request["argv"]) && request["argv"].length > 0 ? String(request["argv"][0]) : "";
     const argv0 = rawCmd !== "" ? canonical(rawCmd) : "";
     if (isThin && !request["busy_elsewhere"]) {

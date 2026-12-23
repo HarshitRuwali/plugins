@@ -38,7 +38,7 @@ async function startControlServer(handler: (method: string, params: Record<strin
           socket.write(`${JSON.stringify({ id: msg.id, result: { app: "Ardia", version: "0.2.50", protocol: 4 } })}\n`);
         } else {
           const result = handler(msg.method, msg.params);
-          if (result && typeof result === "object" && "error" in result) {
+          if (result && typeof result === "object" && "error" in result && !("ok" in result)) {
             socket.write(`${JSON.stringify({ id: msg.id, error: (result as { error: unknown }).error })}\n`);
           } else {
             socket.write(`${JSON.stringify({ id: msg.id, result })}\n`);
@@ -79,6 +79,7 @@ describe("browse open --profile and tab new --profile", () => {
     let poll = 0;
     const { dir } = await startControlServer((method, params) => {
       calls.push({ method, params });
+      if (method === "profiles.list") return [{ id: "p-personal", name: "Personal" }, { id: "p-work", name: "Work" }];
       if (method === "apply") {
         const ops = (params?.["ops"] as Record<string, unknown>[]) ?? [];
         const op = ops[0];
@@ -141,7 +142,7 @@ describe("browse open --profile and tab new --profile", () => {
     expect((opened.data as Record<string, unknown>)["profile"]).toBe("work");
     expect(state.current).toBe("T-WORK-1");
     expect(state.opened.has("T-WORK-1")).toBe(true);
-    expect(calls.some((c) => c.method === "apply" && ((c.params?.["ops"] as Record<string, unknown>[])[0]?.["profile"] === "work"))).toBe(true);
+    expect(opensOf(calls)).toEqual(["p-work"]);
     expect(calls.some((c) => c.method === "apply" && ((c.params?.["ops"] as Record<string, unknown>[])[0]?.["op"] === "tab.wake"))).toBe(true);
 
     poll = 2;
@@ -300,6 +301,152 @@ async function startSlowOpen(opened: Promise<void>, calls: { method: string; par
   servers.push(server);
   return dir;
 }
+
+type ProfileRow = { id: string; name: string };
+
+async function startProfileApp(
+  profiles: ProfileRow[] | "unknown_method",
+  calls: { method: string; params: Record<string, unknown> | undefined }[],
+): Promise<string> {
+  const { dir } = await startControlServer((method, params) => {
+    calls.push({ method, params });
+    if (method === "profiles.list") {
+      return profiles === "unknown_method" ? { error: { code: "unknown_method", message: "Unknown method profiles.list." } } : profiles;
+    }
+    if (method !== "apply") return {};
+    const op = (params?.["ops"] as Record<string, unknown>[])[0] ?? {};
+    if (op["op"] !== "open") return { ok: true, applied: 1, results: [] };
+    const asked = String(op["profile"]);
+    if (profiles === "unknown_method" || !profiles.some((row) => row.id === asked)) {
+      return {
+        ok: false,
+        applied: 0,
+        results: [],
+        error: { index: 0, code: "no_window", message: `Operation 0 (open): There's no profile ${asked}.` },
+      };
+    }
+    return { ok: true, applied: 1, results: [{ op: "open", tabs: [`tab-in-${asked}`] }] };
+  });
+  return dir;
+}
+
+const opensOf = (calls: { method: string; params: Record<string, unknown> | undefined }[]) =>
+  calls
+    .filter((call) => call.method === "apply" && (call.params?.["ops"] as Record<string, unknown>[])[0]?.["op"] === "open")
+    .map((call) => (call.params?.["ops"] as Record<string, unknown>[])[0]?.["profile"]);
+
+describe("--profile takes a profile's name or its id", () => {
+  const work = { id: "p-work", name: "Work" };
+  const personal = { id: "p-personal", name: "Personal" };
+
+  test("a profile's name opens the tab in that profile, whatever its case", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp([personal, work], calls);
+    const state = fakeAppState(dir, new Map());
+    expect(await openProfileTab(state, "Work")).toBe("tab-in-p-work");
+    expect(await openProfileTab(state, "work")).toBe("tab-in-p-work");
+    expect(await openProfileTab(state, "WORK")).toBe("tab-in-p-work");
+    expect(opensOf(calls)).toEqual(["p-work", "p-work", "p-work"]);
+  });
+
+  test("a profile's id still works, even when it is another profile's name", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp([{ id: "p-work", name: "p-personal" }, { id: "p-personal", name: "Personal" }], calls);
+    expect(await openProfileTab(fakeAppState(dir, new Map()), "p-personal")).toBe("tab-in-p-personal");
+    expect(opensOf(calls)).toEqual(["p-personal"]);
+  });
+
+  test("a name no profile has fails as not_found, names the profiles Ardia has and opens nothing", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp([personal, work], calls);
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Nope").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "not_found" });
+    expect((failure as Error).message).toContain('No Ardia profile named "Nope"');
+    expect((failure as Error).message).toContain("Personal (p-personal), Work (p-work)");
+    expect(opensOf(calls)).toEqual([]);
+  });
+
+  test("names that differ only in case pick the exact one, and a name two profiles share is ambiguous", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp(
+      [
+        { id: "p-1", name: "Work" },
+        { id: "p-2", name: "work" },
+        { id: "p-3", name: "Home" },
+        { id: "p-4", name: "Home" },
+        { id: "p-5", name: "Shop" },
+        { id: "p-6", name: "SHOP" },
+      ],
+      calls,
+    );
+    const state = fakeAppState(dir, new Map());
+    expect(await openProfileTab(state, "work")).toBe("tab-in-p-2");
+    expect(await openProfileTab(state, "Work")).toBe("tab-in-p-1");
+    for (const typed of ["Home", "shop"]) {
+      const failure = await openProfileTab(state, typed).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ code: "ambiguous" });
+    }
+    expect(opensOf(calls)).toEqual(["p-2", "p-1"]);
+    const home = await openProfileTab(state, "Home").catch((error: unknown) => error);
+    expect((home as Error).message).toContain("p-3");
+    expect((home as Error).message).toContain("p-4");
+  });
+
+  test("an Ardia without profiles.list gets the text as typed, and its own answer is reported when it refuses", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp("unknown_method", calls);
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
+    expect(opensOf(calls)).toEqual(["Work"]);
+    expect(failure).toMatchObject({ code: "not_found" });
+    expect((failure as Error).message).toBe("Operation 0 (open): There's no profile Work.");
+  });
+
+  test("an open Ardia couldn't answer fails as failed, never as a missing profile", async () => {
+    const { dir } = await startControlServer((method) => (method === "profiles.list" ? [{ id: "p-work", name: "Work" }] : { error: { code: "internal", message: "Ardia is busy." } }));
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "failed", text: "Ardia is busy." });
+  });
+
+  test("an id still opens its profile when Ardia refuses or fails to list profiles, as before the list was asked for", async () => {
+    for (const code of ["refused", "internal", "unknown_method"]) {
+      const { dir } = await startControlServer((method) => (method === "profiles.list" ? { error: { code, message: "No list." } } : { ok: true, applied: 1, results: [{ op: "open", tabs: ["tab-in-p-work"] }] }));
+      expect(await openProfileTab(fakeAppState(dir, new Map()), "p-work")).toBe("tab-in-p-work");
+    }
+  });
+
+  test("an open Ardia refuses says why instead of claiming Ardia returned no tab id", async () => {
+    const { dir } = await startControlServer((method) => {
+      if (method === "profiles.list") return [{ id: "p-work", name: "Work" }];
+      return { ok: false, applied: 0, results: [], error: { index: 0, code: "failed", message: "The ardia command is turned off." } };
+    });
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "failed", text: "The ardia command is turned off." });
+  });
+
+  test("an ok reply with no tab keeps the generic message", async () => {
+    const { dir } = await startControlServer((method) => (method === "profiles.list" ? [{ id: "p-work", name: "Work" }] : { ok: true, applied: 1, results: [{ op: "open", tabs: [] }] }));
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "failed", text: "Ardia didn't return a tab id when opening in profile Work" });
+  });
+
+  test("open --profile and tab new --profile with a name no profile has fail as not_found and open nothing", async () => {
+    const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
+    const dir = await startProfileApp([personal, work], calls);
+    const state = new State(
+      { session: "s1", key: "k1", owner: "k1", browseFd: null, dataDir: dir, dataRoot: null, noAutoDialog: false, pinTab: false },
+      async () => ({ ws: "ws://fake", source: "ARDIA_PORT=9222", explicit: true, active: null, instance: "inst" }),
+    );
+    state.endpoint = { ws: "ws://fake", source: "ARDIA_PORT=9222", explicit: true, active: null, instance: "inst" };
+    state.instance = "inst";
+    state.browser = new FakeBrowser(() => undefined) as unknown as State["browser"];
+    const failure = await dispatch(new Ctx(state, { no_changes: true }, "/", {}, null, "open"), "open", ["https://work.example/", "--profile", "Nope"]).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "not_found" });
+    expect(opensOf(calls)).toEqual([]);
+    const tabFailure = await dispatch(new Ctx(state, {}, "/", {}, null, "tab"), "tab", ["new", "--profile", "Nope"]).catch((error: unknown) => error);
+    expect(tabFailure).toMatchObject({ code: "not_found" });
+    expect(opensOf(calls)).toEqual([]);
+  });
+});
 
 describe("--profile needs a name and is documented", () => {
   test("open and tab new refuse an empty --profile before reaching the browser", async () => {
