@@ -3,7 +3,7 @@
   "id": "cli",
   "name": "Command Line",
   "description": "Drive Ardia from your terminal or an agent.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "official": true,
   "alwaysOn": true,
   "main": "dist/main.js",
