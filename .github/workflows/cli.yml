@@ -120,6 +120,8 @@ jobs:
         run: bun run test
       - name: The m3 recordings replayed by themselves, so no other test file takes their CPU
         run: bun run test:replay
+      - name: Calls that worked in 0.11.0, compared with its stored answers, by themselves for the same reason
+        run: bun run test:old-calls
 
   parity:
     name: Parity on ${{ matrix.os }}

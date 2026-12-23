@@ -11,6 +11,7 @@ import { parse } from "./parse.ts";
 import { formatG, groupThousands } from "../../util/numbers.ts";
 import { codePointCount } from "../../util/codepoints.ts";
 import { urljoin, urlsplit } from "../../util/url.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export const MAX_CONCURRENCY = 10;
 export const DEFAULT_TIMEOUT = 15;
@@ -133,7 +134,8 @@ export function parseReadUrls(argv: string[]): ParsedReadUrls {
   const givenConcurrency = options["concurrency"];
   if (givenConcurrency !== undefined && !/^[0-9]+$/u.test(String(givenConcurrency))) throw new Usage(`--concurrency takes a whole number of requests at once, not ${String(givenConcurrency)}`);
   const concurrency = intFlag(givenConcurrency, "--concurrency", DEFAULT_CONCURRENCY, 1, MAX_CONCURRENCY);
-  const timeout = intFlag(options["timeout"], "--timeout", DEFAULT_TIMEOUT, 1, MAX_TIMEOUT);
+  const givenMillis = unitMillis(options["timeout"]);
+  const timeout = intFlag(givenMillis === undefined ? options["timeout"] : givenMillis / 1000, "--timeout", DEFAULT_TIMEOUT, 1, MAX_TIMEOUT);
   const given = options["max_chars"] === undefined ? null : intFlag(options["max_chars"], "--max-chars", DEFAULT_SHARE, 1, 10_000_000);
   return { args, selector, concurrency, timeout, given };
 }

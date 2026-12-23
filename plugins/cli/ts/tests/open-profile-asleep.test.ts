@@ -401,14 +401,16 @@ describe("--profile takes a profile's name or its id", () => {
     expect((failure as Error).message).toBe("Operation 0 (open): There's no profile Work.");
   });
 
-  test("a profile list or an open Ardia couldn't answer fails as failed, never as a missing profile", async () => {
-    for (const broken of ["profiles.list", "apply"]) {
-      const { dir } = await startControlServer((method) => {
-        if (method === broken) return { error: { code: "internal", message: "Ardia is busy." } };
-        return method === "profiles.list" ? [{ id: "p-work", name: "Work" }] : {};
-      });
-      const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
-      expect(failure).toMatchObject({ code: "failed", text: "Ardia is busy." });
+  test("an open Ardia couldn't answer fails as failed, never as a missing profile", async () => {
+    const { dir } = await startControlServer((method) => (method === "profiles.list" ? [{ id: "p-work", name: "Work" }] : { error: { code: "internal", message: "Ardia is busy." } }));
+    const failure = await openProfileTab(fakeAppState(dir, new Map()), "Work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "failed", text: "Ardia is busy." });
+  });
+
+  test("an id still opens its profile when Ardia refuses or fails to list profiles, as before the list was asked for", async () => {
+    for (const code of ["refused", "internal", "unknown_method"]) {
+      const { dir } = await startControlServer((method) => (method === "profiles.list" ? { error: { code, message: "No list." } } : { ok: true, applied: 1, results: [{ op: "open", tabs: ["tab-in-p-work"] }] }));
+      expect(await openProfileTab(fakeAppState(dir, new Map()), "p-work")).toBe("tab-in-p-work");
     }
   });
 

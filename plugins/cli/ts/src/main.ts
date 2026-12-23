@@ -9,6 +9,7 @@ import { checkThinRecorded, readBoundedStdin, THIN_RECORD_PAYLOAD_LIMIT } from "
 
 const LOSSY = "\ufffd";
 const ABANDONED_WRITE_GRACE_MS = 200;
+const REMOTE_REFUSED = 2;
 
 function asksForVersion(argv: string[]): boolean {
   return argv.length === 1 && argv[0] === "--version";
@@ -223,8 +224,8 @@ function takeTopLevelFlags(argv: string[]): { argv: string[]; agent?: string; ti
         index += 1;
         continue;
       }
-      if (token === "--host" && index + 1 < argv.length) {
-        host = argv[index + 1];
+      if (token === "--host") {
+        host = argv[index + 1] ?? "";
         index += 2;
         continue;
       }
@@ -251,14 +252,27 @@ function takeTopLevelFlags(argv: string[]): { argv: string[]; agent?: string; ti
   };
 }
 
+async function refuseRemote(argv: string[], message: string): Promise<number> {
+  const { jsonIntentOfArgv } = await import("./browse/args.ts");
+  const end = argv.indexOf("--");
+  const words = argv.slice(0, end < 0 ? argv.length : end);
+  const json = words.includes("browse") ? jsonIntentOfArgv(argv) : words.includes("--json");
+  try {
+    if (json) writeSync(1, `${JSON.stringify({ success: false, data: null, error: message, code: "unsupported" })}\n`);
+    else writeSync(2, `${message}\n`);
+  } catch {}
+  return REMOTE_REFUSED;
+}
+
 async function main(argv: string[]): Promise<number> {
   const extracted = takeTopLevelFlags(argv);
   if (extracted.agent !== undefined || extracted.title !== undefined) {
     const { setCallerOverride } = await import("./caller.ts");
     setCallerOverride({ agent: extracted.agent, title: extracted.title });
   }
-  if (extracted.host !== undefined) {
-    const { setHostOverride } = await import("./remote.ts");
+  if (extracted.host !== undefined || extracted.argv[0] === "host") {
+    const { asksForRemote, REMOTE_UNAVAILABLE, setHostOverride } = await import("./remote.ts");
+    if (asksForRemote(extracted.host, extracted.argv[0])) return refuseRemote(extracted.argv, REMOTE_UNAVAILABLE);
     setHostOverride(extracted.host);
   }
   argv = extracted.argv;

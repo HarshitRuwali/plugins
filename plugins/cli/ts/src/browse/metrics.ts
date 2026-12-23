@@ -3,6 +3,7 @@ import { KNOWN_COMMANDS } from "./tables.ts";
 import { safeCode } from "./codes.ts";
 import { PRECISION_COUNTS, PRECISION_FLAGS } from "./act/precision-metrics.ts";
 import { canonical } from "./engine/command.ts";
+import { isOldMillis } from "./limits.ts";
 import { codePointCount } from "../util/codepoints.ts";
 import { roundHalfEven } from "../util/numbers.ts";
 
@@ -101,6 +102,7 @@ export class Metrics {
   failedStepCommand: string | null = null;
   failedStepCodeKept = false;
   display: DisplayImage[] | null = null;
+  readonly bareTimes = new Set<number>();
 
   constructor(
     readonly name: string,
@@ -129,6 +131,17 @@ export function begin<T>(request: MetricsRequest, run: (metrics: Metrics) => T):
 
 export function active(): Metrics | undefined {
   return current.getStore();
+}
+
+export function noteBareTime(number: number): void {
+  current.getStore()?.bareTimes.add(number);
+}
+
+export function bareTimeNote(numbers: ReadonlySet<number>): string {
+  if (numbers.size === 0) return "";
+  const read = [...numbers].map((number) => (isOldMillis(number) ? `${number}ms` : `${number}s`));
+  const write = [...numbers].map((number) => (!isOldMillis(number) ? `${number}s or ${number}ms` : number % 1000 === 0 ? `${number / 1000}s` : `${number}ms`));
+  return `read as ${read.join(", ")}; write ${write.join(", ")}\n`;
 }
 
 export function reportingAllowed(): boolean {

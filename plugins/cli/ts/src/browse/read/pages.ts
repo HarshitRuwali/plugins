@@ -28,6 +28,7 @@ import { reprText } from "../../util/repr.ts";
 import { intArg } from "../errors.ts";
 import { urljoin, urlsplit } from "../../util/url.ts";
 import { codePoints } from "../../util/codepoints.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export const READ_TABS = 4;
 export const READER_TRIES = 2;
@@ -175,8 +176,8 @@ export function pagesLimit(options: Options, named: number): number {
 export function pageTimeout(options: Options): number {
   const value = options["timeout"];
   if (value === undefined || value === null) return PAGE_TIMEOUT_MS / 1000;
-  const number = digitValue(value);
-  if (number === null || number <= 0) throw new Usage(`--timeout takes milliseconds per page, not ${value}`);
+  const number = unitMillis(value) ?? digitValue(value);
+  if (number === null || number <= 0) throw new Usage(`--timeout takes milliseconds per page, 500ms, 30s or 2m, not ${value}`);
   return number / 1000;
 }
 

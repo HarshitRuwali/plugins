@@ -901,8 +901,7 @@ async function profileIdFor(state: AppTabState, typed: string): Promise<string> 
   try {
     listed = await appCall(state, "profiles.list", null, WINDOWS_TIMEOUT);
   } catch (error) {
-    if (error instanceof MethodUnknown) return typed;
-    if (error instanceof ControlRefused) throw profileRefusal(error);
+    if (error instanceof ControlRefused) return typed;
     throw error;
   }
   const rows = profileRows(listed);

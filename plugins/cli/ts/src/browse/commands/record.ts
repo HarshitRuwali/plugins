@@ -534,8 +534,8 @@ export async function recordInteractions(ctx: Ctx, argv: string[]): Promise<Resu
   if (positional.length > 0) throw new Usage("Usage: ardia browse record [--save <flow-name>] [--timeout 2m] [--idle 20s] [--here] [--description text]  (or record start <path.webm> for video)");
   const name = (options["save"] as string | undefined) ?? "recorded";
   checkName(name);
-  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string) : DEFAULT_TIMEOUT;
-  const idle = options["idle"] ? flagSeconds("--idle", options["idle"] as string) : DEFAULT_IDLE;
+  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string, { bare: "ms" }) : DEFAULT_TIMEOUT;
+  const idle = options["idle"] ? flagSeconds("--idle", options["idle"] as string, { bare: "ms" }) : DEFAULT_IDLE;
   const state = ctx.state;
   const page = options["here"] ? await state.page() : await state.page(await state.takeActive());
   const { events, startUrl, stoppedBy, transport } = await capture(ctx, page, Math.min(timeout, MAX_TIMEOUT), idle);

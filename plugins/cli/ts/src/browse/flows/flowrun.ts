@@ -330,7 +330,7 @@ export async function run(ctx: Ctx, root: string, flow: Json, options: Record<st
     return replayFlow(ctx, root, flow, values, Boolean(options["yes"]));
   }
   const shape = shaping.parseShape(options["fields"] as string | undefined, options["where"] as string[] | undefined, options["limit"] as string | undefined);
-  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string) : RUN_TIMEOUT;
+  const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string, { zero: true }) : RUN_TIMEOUT;
   const request = outputRequest(flow) as Json;
   if (request["method"] !== "GET") throw new BrowseError("Flows are read-only for now; this flow's request isn't a GET, so it wasn't sent. Save it again", null, "flow_not_get");
   const url = fillUrl(request["url"], values);

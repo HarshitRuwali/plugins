@@ -525,7 +525,7 @@ export async function cmdPerf(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ source: "cli", ...insights }, insightLines(insights).join("\n"));
   }
   if (crux) flag("perf_crux", true);
-  const seconds = options["duration"] ? parseTimeout(options["duration"] as string, "--duration") : what === "insight" && reload ? AFTER_LOAD_SECONDS : DEFAULT_TRACE_SECONDS;
+  const seconds = options["duration"] ? parseTimeout(options["duration"] as string, "--duration", "ms") : what === "insight" && reload ? AFTER_LOAD_SECONDS : DEFAULT_TRACE_SECONDS;
   const page = await ctx.state.page();
   const early = crux ? earlyFieldSkip(ctx, reload) : null;
   const earlySkip = early === null ? null : { skipped: early };

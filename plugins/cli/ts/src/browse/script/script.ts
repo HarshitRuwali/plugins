@@ -750,10 +750,9 @@ async function serveParallelOpenTab(run: ScriptRun, words: string[], index: numb
       const tabId = run.ctx.state.tabId(page.targetId);
       const appTabId = run.ctx.state.appTabs.get(page.targetId) ?? null;
       const redirect = describeRedirect(requested, page.url);
-      const text = redirect ? `${page.url || "about:blank"}\n${redirect.notice}` : page.url || "about:blank";
       return {
         ok: true,
-        text,
+        text: page.url || "about:blank",
         data: {
           tabId,
           targetId: page.targetId,

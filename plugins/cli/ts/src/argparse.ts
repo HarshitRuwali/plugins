@@ -4,6 +4,7 @@ import { codePointCount, codePoints, joinCodePoints } from "./util/codepoints.ts
 import { trimSpace } from "./util/space.ts";
 import { tryParseFloat, tryParseInt } from "./util/numbers.ts";
 import { reprText } from "./util/repr.ts";
+import { unitMillis } from "./util/duration.ts";
 
 export const SUPPRESS = "==SUPPRESS==";
 const OPTIONAL = "?";
@@ -608,7 +609,8 @@ class Parser {
       if (value === undefined) throw new ArgumentError(action, `invalid int value: ${reprText(text)}`);
       return value;
     }
-    const value = tryParseFloat(text);
+    const millis = action.metavar === "S" || action.metavar === "SECONDS" ? unitMillis(text) : undefined;
+    const value = millis === undefined ? tryParseFloat(text) : millis / 1000;
     if (action.type === "float") {
       if (value === undefined) throw new ArgumentError(action, `invalid float value: ${reprText(text)}`);
       return value;

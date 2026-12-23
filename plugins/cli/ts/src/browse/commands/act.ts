@@ -38,6 +38,7 @@ import { formatG, groupThousands, parseFloatText } from "../../util/numbers.ts";
 import { joinedWords } from "../../util/space.ts";
 import { codePointCount } from "../../util/codepoints.ts";
 import { quoteShellWord } from "../../util/shell-words.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export const APPEAR_WAIT = 3.0;
 const CHECKS_PRESENCE = new Set(["is"]);
@@ -824,7 +825,7 @@ async function cmdScrollintoview(ctx: Ctx, argv: string[]): Promise<Result> {
 function parseDelayMs(raw: unknown): number {
   if (raw === undefined || raw === null) return 0;
   const text = String(raw).trim();
-  const value = text === "" ? Number.NaN : Number(text);
+  const value = text === "" ? Number.NaN : (unitMillis(text) ?? Number(text));
   if (!Number.isInteger(value) || value < 0 || value > MAX_CLICK_BATCH_DELAY_MS) {
     throw new Usage(`--delay must be a whole number between 0 and ${MAX_CLICK_BATCH_DELAY_MS} ms`);
   }

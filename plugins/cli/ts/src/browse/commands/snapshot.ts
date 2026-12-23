@@ -340,20 +340,18 @@ async function finish(ctx: Ctx, page: Page, plan: Plan, attempt: Attempt): Promi
   const steady = samePlace(plan.place, settled);
   const visible = !ctx.options["json"] && !ctx.options["out_only"];
   const title = (ctx.state.views.get(page.targetId) as View | undefined)?.title ?? "";
-  if (!plan.options["diff_new"] && !plan.options["diff"]) {
-    if (visible && plan.seen && steady && !attempt.trimmed && modalHeader(shot) === null && (!plan.options["fold"] || shot.listed !== null)) {
-      const foldSignature = plan.options["fold"] ? foldSignatureOf(shot.lines) : undefined;
-      rememberShown(ctx.state, {
-        ...settled,
-        scope: plan.scope,
-        command: ctx.state.commandsRun,
-        url: page.url,
-        title,
-        listed: (shot.listed ?? []).map(({ text, ref, key }) => ({ text, ref, key })),
-        ...(foldSignature !== undefined ? { foldSignature } : {}),
-      });
-    } else if (visible && plan.seen && !attempt.trimmed) forgetShown(ctx.state, page.targetId);
-  }
+  if (visible && plan.seen && steady && !attempt.trimmed && modalHeader(shot) === null && (!plan.options["fold"] || shot.listed !== null)) {
+    const foldSignature = plan.options["fold"] ? foldSignatureOf(shot.lines) : undefined;
+    rememberShown(ctx.state, {
+      ...settled,
+      scope: plan.scope,
+      command: ctx.state.commandsRun,
+      url: page.url,
+      title,
+      listed: (shot.listed ?? []).map(({ text, ref, key }) => ({ text, ref, key })),
+      ...(foldSignature !== undefined ? { foldSignature } : {}),
+    });
+  } else if (visible && plan.seen && !attempt.trimmed) forgetShown(ctx.state, page.targetId);
   let writtenSeen: Seen | null = null;
   const seenCommand = ctx.state.commandsRun;
   if (shot.whole && plan.seen) {

@@ -13,6 +13,7 @@ import { fetchOnly, type Options } from "./pages.ts";
 import { formatG, roundTo } from "../../util/numbers.ts";
 import { casefold } from "../../util/unicode.ts";
 import { intArg, rawFloat } from "../errors.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export const SCROLL_ROWS_DEFAULT = 1000;
 export const SCROLL_ROWS_MAX = 10000;
@@ -38,8 +39,8 @@ export function parseRows(value: unknown, matchingRows = false): number {
 export function scrollTimeout(options: Options): number {
   const value = options["timeout"];
   if (value === undefined || value === null) return SCROLL_TIMEOUT_MS / 1000;
-  const number = DIGITS.test(String(value)) ? intArg(String(value)) : null;
-  if (number === null || number <= 0) throw new Usage(`--timeout takes milliseconds, not ${value}`);
+  const number = unitMillis(value) ?? (DIGITS.test(String(value)) ? intArg(String(value)) : null);
+  if (number === null || number <= 0) throw new Usage(`--timeout takes milliseconds, 500ms, 30s or 2m, not ${value}`);
   return number / 1000;
 }
 
