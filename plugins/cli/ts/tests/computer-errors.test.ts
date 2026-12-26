@@ -467,7 +467,8 @@ macOnly("permissions status keeps exit 0 and adds the fix when a grant is missin
   assert.equal(await run(b, ["permissions"]), 0);
   assert.equal(b.io.errorCode, undefined);
   assert.match(errText(b), /doesn't have the Accessibility permission yet/);
-  assert.deepEqual(b.driver, ["1:Accessibility:    ❌ not granted\nScreen Recording: ✅ granted\n"]);
+  assert.ok(b.driver.every((chunk) => chunk.startsWith("1:")));
+  assert.equal(b.driver.map((chunk) => chunk.slice(2)).join(""), "Accessibility:    ❌ not granted\nScreen Recording: ✅ granted\n");
 });
 
 macOnly("a driver that can't be spawned is driver_spawn_failed", async () => {
