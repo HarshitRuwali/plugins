@@ -420,13 +420,14 @@ export function releaseControlGrant(file: string, caller: Caller | null, method:
   conn.destroy();
 }
 
-async function onceDevToolsRun<T>(ask: () => Promise<T>, signal: AbortSignal | null): Promise<T> {
+export async function onceDevToolsRun<T>(ask: (timeout: number) => Promise<T>, timeout: number, signal: AbortSignal | null): Promise<T> {
+  const deadline = performance.now() + timeout * 1000;
   let giveUp: number | undefined;
   for (;;) {
     try {
-      return await ask();
+      return await ask((deadline - performance.now()) / 1000);
     } catch (error) {
-      giveUp ??= performance.now() + DEVTOOLS_WAIT_MS;
+      giveUp ??= Math.min(deadline - DEVTOOLS_RETRY_MS, performance.now() + DEVTOOLS_WAIT_MS);
       if (!(error instanceof ControlRefused) || error.message !== DEVTOOLS_NOT_UP || performance.now() >= giveUp) throw error;
     }
     await sleep(DEVTOOLS_RETRY_MS / 1000, signal);
@@ -462,7 +463,7 @@ export async function controlGrant(
   );
   let result: unknown;
   try {
-    result = await onceDevToolsRun(() => conn.request(method, params, timeout, signal, conn.tryReserve()), signal);
+    result = await onceDevToolsRun((left) => conn.request(method, params, left, signal, conn.tryReserve()), timeout, signal);
   } catch (error) {
     conn.destroy();
     throw error;

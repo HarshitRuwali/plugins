@@ -13,7 +13,7 @@ import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
 import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
 import { announcePaths } from "../src/browse/daemon/announce.ts";
-import { controlGrant, NotConnected, releaseControlGrant, UnsafeSocket } from "../src/browse/state/apptabs.ts";
+import { controlGrant, ControlRefused, NotConnected, onceDevToolsRun, releaseControlGrant, UnsafeSocket } from "../src/browse/state/apptabs.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
@@ -500,6 +500,22 @@ test("ardia browse asks again on the same connection until Ardia's DevTools conn
     releaseControlGrant(file, null, "control.devtoolsEndpoint");
     server.close();
   }
+});
+
+test("asking again for Ardia's DevTools connection spends one time limit, not a new one each time", async () => {
+  const left: number[] = [];
+  const refuse = async (timeout: number) => {
+    left.push(timeout);
+    await new Promise((settle) => setTimeout(settle, 150));
+    throw new ControlRefused("failed", "The DevTools token connection isn't running.");
+  };
+  expect(await failing(onceDevToolsRun(refuse, 1, null))).toContain("isn't running");
+  expect(left.length).toBeGreaterThan(1);
+  left.reduce((before, now) => {
+    expect(before - now).toBeGreaterThan(0.2);
+    return now;
+  });
+  expect(left.at(-1)).toBeGreaterThan(0);
 });
 
 test("a control file whose pid now belongs to someone else counts as not open yet", async () => {
