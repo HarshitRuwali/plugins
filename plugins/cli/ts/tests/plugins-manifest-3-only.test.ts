@@ -259,11 +259,11 @@ describe("list", () => {
 
   const listing = (state: string) =>
     [
-      `broken  ${NOT_LOADED}`,
+      "broken  not loaded by Ardia",
       `  problem: ${path.join(plugins, "broken", "plugin.json")} doesn't parse: line 1 column 3: Expecting property name enclosed in double quotes`,
       `compact  ${NOT_LOADED}`,
       `  problem: ${ONLY_3} has no manifest version${setting('{"values": {"a": 1}}')}`,
-      `later 1.0.0  ${NOT_LOADED}`,
+      "later 1.0.0  not loaded by Ardia",
       "  problem: manifest 4 needs a newer Ardia (this one reads up to 3)",
       `old 1.0.0  ${NOT_LOADED}`,
       `  problem: ${ONLY_3} is manifest 2${LOOK}`,
@@ -286,6 +286,13 @@ describe("list", () => {
   test("a running Ardia that fails to answer", async () => {
     install();
     await start({ plugins: { code: "failed", message: "It's busy." } });
+    expect(await run("list")).toMatchObject({ code: 0, out: listing("installed (Ardia didn't say if it's on or off)") });
+  });
+
+  test("an Ardia that took the question and hung up isn't called unreachable", async () => {
+    install();
+    const fake = await start({});
+    fake.replies.set("plugins", () => void fake.sockets.forEach((socket) => socket.destroy()));
     expect(await run("list")).toMatchObject({ code: 0, out: listing("installed (Ardia didn't say if it's on or off)") });
   });
 
@@ -317,7 +324,7 @@ describe("enable, disable, call and remove", () => {
   test("an official plugin is left to Ardia's own Settings while it runs", async () => {
     plugin(plugins, "cli", { ...current("cli"), official: true });
     await startCurrent();
-    expect(await run("remove", { name: "cli" })).toMatchObject({ code: 1, out: "", err: "ardia plugins remove: remove cli in Ardia's Settings › Plugins" });
+    expect(await run("remove", { name: "cli" })).toMatchObject({ code: 1, out: "", err: "ardia plugins remove: remove cli in Ardia's Settings › Plugins, or quit Ardia and run this again if it isn't there" });
     expect(fs.existsSync(path.join(plugins, "cli"))).toBe(true);
     await ardia?.stop();
     ardia = undefined;
@@ -330,6 +337,8 @@ describe("enable, disable, call and remove", () => {
     expect(await run("enable", { name: "old" })).toMatchObject({ code: 1, err: `ardia plugins enable: Ardia doesn't load old: ${ONLY_3} is manifest 2${LOOK}` });
     plugin(plugins, "later", { ...current("later"), manifest: 4 });
     expect((await run("enable", { name: "later" })).err).toBe("ardia plugins enable: Ardia doesn't load later: manifest 4 needs a newer Ardia (this one reads up to 3)");
+    plugin(plugins, "wrong", current("other"));
+    expect((await run("enable", { name: "wrong" })).err).toBe("ardia plugins enable: Ardia doesn't load wrong: id is other, but its folder is wrong");
     expect(await run("remove", { name: "old" })).toMatchObject({ code: 0, out: "Removed old.", err: "" });
     expect(fs.existsSync(path.join(plugins, "old"))).toBe(false);
   });
