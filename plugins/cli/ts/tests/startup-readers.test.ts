@@ -418,7 +418,9 @@ test.skipIf(NOT_LINUX)("only locks a process holds count, and one whose path nam
   const fds = folder(path.join(proc, "7", "fd"));
   const infos = folder(path.join(proc, "7", "fdinfo"));
   const lock = path.join(t.data, "ardia.lock");
-  writeFileSync(lock, "");
+  const profileLock = path.join(t.data, "ardia-profile.lock");
+  const engineLock = path.join(t.data, "ardia-engine.lock");
+  for (const file of [lock, profileLock, engineLock]) writeFileSync(file, "");
   const open = (fd: string, file: string, held: boolean) => {
     symlinkSync(file, path.join(fds, fd));
     writeFileSync(path.join(infos, fd), `pos:\t0\nflags:\t02100002\n${held ? "lock:\t1: FLOCK  ADVISORY  WRITE 7 08:01:1 0 EOF\n" : ""}`);
@@ -426,8 +428,10 @@ test.skipIf(NOT_LINUX)("only locks a process holds count, and one whose path nam
   open("3", lock, true);
   open("4", path.join(t.root, "absent", "ardia.lock"), true);
   open("5", path.join(t.data, "LOCK"), true);
-  open("6", path.join(t.data, "ardia-engine.lock"), false);
-  expect(heldLocksOf(7, proc).sort()).toEqual([lock, `(another mount namespace)${t.root}/absent/ardia.lock`].sort());
+  open("6", lock, false);
+  open("7", profileLock, true);
+  open("8", engineLock, true);
+  expect(heldLocksOf(7, proc).sort()).toEqual([lock, profileLock, engineLock, `(another mount namespace)${t.root}/absent/ardia.lock`].sort());
   const other = linuxLaunch("/usr/lib/ardia/ardia --no-sandbox\0", "", () => [`(another mount namespace)${lock}`]);
   expect(other?.lockedDirs?.length).toBe(1);
   expect(servesDataDir(other, { root: t.data, isDefault: false })).toBe(false);
