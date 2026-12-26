@@ -76,7 +76,7 @@ const TRANSPORT_ERRORS = new Set([
   "daemon_answer_timed_out",
 ]);
 
-export const DEFAULT_REPL_IDLE_TIMEOUT_MS = 1_800_000;
+export const DEFAULT_REPL_IDLE_TIMEOUT_MS = 0;
 
 export type ServerOptions = {
   daemon: Daemon;
@@ -374,8 +374,11 @@ export class McpServer {
       call.container !== undefined && (this.activeContainer !== undefined ? call.container !== this.activeContainer : hadScope);
     const effective = idleExpired || profileSwitched || containerSwitched ? { ...call, reset: true } : call;
     const preambleLines: string[] = [];
-    if (effective.profile !== undefined) preambleLines.push(`state.profile = ${JSON.stringify(effective.profile)};`);
-    if (effective.container !== undefined) preambleLines.push(`state.container = ${JSON.stringify(effective.container)};`);
+    const tabProfile = effective.profile ?? this.activeProfile;
+    const tabContainer = effective.container ?? this.activeContainer;
+    if (tabProfile !== undefined || tabContainer !== undefined) {
+      preambleLines.push(`globalThis.__ardiaTabDefaults__?.(${JSON.stringify(tabProfile ?? null)}, ${JSON.stringify(tabContainer ?? null)});`);
+    }
     if (effective.profile !== undefined || effective.container !== undefined) {
       const wantP = effective.profile !== undefined ? JSON.stringify(effective.profile.toLowerCase()) : "null";
       const wantC = effective.container !== undefined ? JSON.stringify(effective.container.toLowerCase()) : "null";

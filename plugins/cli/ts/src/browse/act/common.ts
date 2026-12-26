@@ -2,6 +2,7 @@ import { sleep } from "../cdp/cancel.ts";
 import { BrowseError, CdpError, ConnectionLost, OutcomeUnknown } from "../daemon-errors.ts";
 import { ACTIONS_FOCUSED_FIELD, ACTIONS_FOCUSED_HERE, ACTIONS_INPUT_WATCH } from "../js/index.ts";
 import { flag } from "../metrics.ts";
+import { NO_FRAMES, NOT_DRAWING, notDrawing } from "../state/frames-drawn.ts";
 import type { Element, Page } from "../state/page.ts";
 import { record } from "../state/records.ts";
 import { monotonic } from "../state/wait.ts";
@@ -17,6 +18,7 @@ export const NOT_DELIVERED =
   "{action} was sent, but the page received none of its {missing} events. Something may have caught them first (an overlay, " +
   "or a frame this check can't see into), or the tab may have just been switched away from; take a screenshot to see what's " +
   "at that point, or show the tab (`ardia browse tab <id> --show`), before trying again";
+export const NOT_DELIVERED_UNDRAWN = `{action} was sent, but the page received none of its {missing} events: ${NOT_DRAWING}`;
 export const TARGET_REPLACED =
   "{action} didn't land: {target} was removed from the page before it arrived (the page redrew it, as a list does after " +
   "a search or filter changes), so nothing was entered. Find the element again (snapshot -i) and retry";
@@ -187,6 +189,7 @@ export async function expectInput<T>(
   if (names.length === 0 || (before["activeFrame"] && names.some((name) => KEY_EVENTS.some((key) => name.includes(key))))) return result;
   const started = monotonic();
   const deadline = started + budget(page, DELIVERY_TIMEOUT);
+  let undrawn: boolean | null = null;
   for (;;) {
     let now: Counts;
     try {
@@ -211,6 +214,10 @@ export async function expectInput<T>(
       return result;
     }
     if (monotonic() >= deadline) {
+      if (undrawn === null && !anyDelivered) {
+        undrawn = await notDrawing(page);
+        continue;
+      }
       const listed = missing.flatMap((name) => name.split("|")).join(" or ");
       if (names.every((name) => delivered(now, before, name) === 0)) {
         if (names.some((name) => KEY_EVENTS.some((key) => name.includes(key))) && (await focusInOtherFrame(page, frame))) return result;
@@ -222,6 +229,9 @@ export async function expectInput<T>(
           throw new BrowseError(fill(TARGET_REPLACED, { action, target: element.label }), null, "target_replaced");
         }
         flagLost(needs);
+        if (undrawn) {
+          throw new BrowseError(fill(NOT_DELIVERED_UNDRAWN, { action, missing: names.join("/").replaceAll("|", "/") }), { missing, reason: NO_FRAMES }, "input_not_delivered");
+        }
         throw new BrowseError(fill(NOT_DELIVERED, { action, missing: names.join("/").replaceAll("|", "/") }), { missing }, "input_not_delivered");
       }
       if (postcondition !== null && required && (await postcondition.landed(true))) {

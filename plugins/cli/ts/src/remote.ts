@@ -9,6 +9,8 @@ import { PROTOCOL } from "./protocol.ts";
 export const REMOTE_PROTOCOL_VERSION = "ardia-remote-v1";
 export const REMOTE_PAIRING_SCHEME = "ardia-remote";
 export const MAX_REMOTE_FRAME_BYTES = 1_048_576;
+export const REMOTE_UNAVAILABLE = "Controlling an Ardia on another computer isn't available yet.";
+export const remoteControl = { available: false };
 const SAFE_ID = /^[A-Za-z0-9._-]{4,64}$/u;
 
 export type RemoteHost = {
@@ -265,6 +267,7 @@ export function clearHostOverride(): void {
 }
 
 export function resolveRemoteHost(file = hostStorePath()): RemoteHost | null {
+  if (!remoteControl.available) return null;
   const raw = hostOverride ?? process.env["ARDIA_HOST"]?.trim() ?? undefined;
   if (raw !== undefined && raw !== "" && raw.toLowerCase() === "local") {
     return null;
@@ -288,6 +291,11 @@ export function resolveRemoteHost(file = hostStorePath()): RemoteHost | null {
     return found;
   }
   return null;
+}
+
+export function asksForRemote(host: string | undefined, command: string | undefined): boolean {
+  if (remoteControl.available) return false;
+  return command === "host" || (host !== undefined && host.trim().toLowerCase() !== "local");
 }
 
 export function localOnlyCommandError(command: string, file = hostStorePath()): string | null {

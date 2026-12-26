@@ -411,13 +411,14 @@ bool read_eligible(const char **args, size_t nargs, bool *beside_if_busy) {
   return true;
 }
 
-static bool parse_seconds_ms_strict(const char *s, int64_t *out_ms) {
+static bool parse_seconds_ms_strict(const char *s, bool bare_seconds, int64_t *out_ms) {
   if (!s || !s[0] || !is_ascii_only(s)) return false;
   while (*s == ' ' || *s == '\t') s++;
   size_t len = strlen(s);
   while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) len--;
   if (len == 0 || len > 24) return false;
   double mult = 1.0;
+  bool bare = false;
   if (len > 2 && s[len - 2] == 'm' && s[len - 1] == 's') {
     mult = 1.0;
     len -= 2;
@@ -427,6 +428,8 @@ static bool parse_seconds_ms_strict(const char *s, int64_t *out_ms) {
   } else if (len > 1 && s[len - 1] == 'm') {
     mult = 60000.0;
     len -= 1;
+  } else {
+    bare = true;
   }
   if (len == 0) return false;
   bool seen_dot = false;
@@ -444,15 +447,18 @@ static bool parse_seconds_ms_strict(const char *s, int64_t *out_ms) {
   char *end = NULL;
   errno = 0;
   double v = strtod(tmp, &end);
-  if (errno != 0 || end != tmp + len || !isfinite(v) || !(v >= 0.0 && v <= 86400000.0)) return false;
+  if (errno != 0 || end != tmp + len || !isfinite(v) || v < 0.0) return false;
+  if (bare && bare_seconds && v <= MAX_BARE_SECONDS) mult = 1000.0;
   double ms = v * mult;
-  if (!isfinite(ms) || !(ms >= 0.0 && ms <= 86400000.0)) return false;
-  *out_ms = (int64_t)ms;
+  if (!isfinite(ms)) return false;
+  *out_ms = ms > MAX_GIVEN_MS ? (int64_t)MAX_GIVEN_MS : (int64_t)ms;
   return true;
 }
 
 bool compute_deadline_ms(const char **rest, size_t rlen, int64_t default_timeout_ms, int64_t *out_ms) {
-  const char *cmd = rlen > 0 ? rest[0] : "";
+  static const char *const BARE_SECONDS[] = {"cdp", "eval", "flow", "script", "tool"};
+  const char *cmd = rlen > 0 ? alias_of(rest[0]) : "";
+  bool bare_seconds = str_in(cmd, BARE_SECONDS, sizeof(BARE_SECONDS) / sizeof(BARE_SECONDS[0]));
   int64_t given_ms = -1;
   for (size_t i = 1; i < rlen; i++) {
     if (strcmp(rest[i], "--") == 0) break;
@@ -461,19 +467,21 @@ bool compute_deadline_ms(const char **rest, size_t rlen, int64_t default_timeout
     else if (strncmp(rest[i], "--timeout=", 10) == 0) raw = rest[i] + 10;
     if (raw != NULL) {
       int64_t parsed = 0;
-      if (!parse_seconds_ms_strict(raw, &parsed)) return false;
+      if (!parse_seconds_ms_strict(raw, bare_seconds, &parsed)) return false;
       given_ms = parsed;
     }
   }
+  if (strcmp(cmd, "read-urls") == 0) given_ms = -1;
   int64_t cmd_limit = 120000;
   if (strcmp(cmd, "read") == 0 || strcmp(cmd, "record") == 0 || strcmp(cmd, "batch") == 0) cmd_limit = 600000;
   else if (strcmp(cmd, "script") == 0) cmd_limit = (given_ms > 0 ? given_ms : 90000) + 30000;
   else if (strcmp(cmd, "wait") == 0) {
     int64_t base = given_ms > 0 ? given_ms : default_timeout_ms;
     for (size_t i = 1; i < rlen && given_ms <= 0; i++) {
-      if (isdigit((unsigned char)rest[i][0])) {
+      size_t len = strlen(rest[i]);
+      if (isdigit((unsigned char)rest[i][0]) && (rlen == 2 || isdigit((unsigned char)rest[i][len - 1]))) {
         int64_t plain = 0;
-        if (!parse_seconds_ms_strict(rest[i], &plain)) return false;
+        if (!parse_seconds_ms_strict(rest[i], false, &plain)) return false;
         if (plain > 0) {
           base = plain;
           break;

@@ -59,12 +59,13 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
 - `ardia notes [get|set|append|list|rm] [SITE] [TEXT|-]` keeps plain-text notes per site for the user's own agent
   (see Site notes). It runs its arguments as `ardia browse notes …` (`ts/src/notes.ts`), with the shared options
   given before `notes` put first.
-- `ardia skills install --target general|codex|claude-code|cursor|opencode [--target …] [--project]` installs the
+- `ardia skills install --target general|codex|claude-code|cursor|opencode|t3-code|hermes|openclaw|herdr|orca [--target …] [--project]` installs the
   agent skill (`ts/assets/skill`: a `SKILL.md` of about 5K characters with the fast paths (read, batch, select,
   script, notes), plus `references/troubleshooting.md`, `script.md`, `flows.md`, `userscripts.md`, `config.md`,
   `automation.md` and `daily-reports.md` read only when a task needs them) into `~/.agents/skills` (general, codex),
-  `~/.claude/skills`, `~/.cursor/skills` or `~/.config/opencode/skills`; with `--project`, into `./.agents/skills`,
-  `./.claude/skills`, `./.cursor/skills` or `./.opencode/skills`. It writes each file it ships in place (temp file,
+  `~/.claude/skills`, `~/.cursor/skills`, `~/.config/opencode/skills`, `~/.t3/skills`, `~/.hermes/skills`,
+  `~/.openclaw/skills`, `~/.herdr/skills` or `~/.orca/skills`; with `--project`, into the same folders under `./`
+  (`./.opencode/skills` for opencode). It writes each file it ships in place (temp file,
   then rename, so a linked file is replaced, never written through) plus a `.ardia-skill` marker (vendor, version,
   `hash`, the SHA-256 of every file it wrote (each path, its length and its bytes, in path order), and the files), removes only files an earlier marker listed that it no longer ships, and leaves every other
   file alone. A folder counts as ours only when it isn't a link and its marker is a plain file naming vendor
@@ -219,13 +220,31 @@ dropped `--port` still counts as a test endpoint for telemetry, so nothing is se
 (`ardia: windows doesn't take --timeout`). For `browse` the flags go to the front of browse's own
 arguments, where its parser reads them; `browse` takes `--port`, `--ws`, `--data-dir` and `--json`, not `--timeout`.
 
-A bare number given to `--timeout` is seconds: `ardia call --timeout 60`, `ardia on --timeout 60` and, since
-ardia#12617, every browse command whose help shows `30s` or `2m` (`script`, `repl`, `eval`, `cdp`, `cdp wait`, `tool`,
-`flow run`, `record --timeout`/`--idle`, `perf --duration`, `read-urls`). Those also take `500ms`, `30s` and `2m`. A
-bare number above 600 is refused with "Add a unit: 90000ms for milliseconds, or 30s, 2m", since it was most likely
-written for the milliseconds these commands used to read, so no older call silently waits a different time. MCP's
-`timeoutMs` passes `--timeout <n>ms`. `wait`, `read`, `read --scroll` and `ardia mcp --timeout` keep agent-browser's
-milliseconds, and `--idle-timeout` keeps raw milliseconds, as their help says.
+**A plain number up to 600 after --timeout now means seconds, not milliseconds.** That is the one time that reads differently from 0.11.0, on `script`,
+`repl`, `eval`, `cdp`, `cdp wait`, `tool` and `flow run`. There a bare number above 600 is still milliseconds. Either way
+the command says once on stderr how it read the number (`read as 60s; write 60s or 60ms`, `read as 60000ms; write 60s`),
+never on stdout and not with `--json`; a time with a unit gets no note.
+
+Every option that takes a time takes `500ms`, `30s` and `2m`. A bare number means:
+
+| Option | Bare number | Range |
+|---|---|---|
+| `script`, `repl`, `eval`, `cdp`, `cdp wait` `--timeout` | seconds up to 600, milliseconds above | above 0, at most 10 min |
+| `tool`, `flow run` `--timeout` | seconds up to 600, milliseconds above | at most 24 h; `flow run` takes 0 |
+| `perf --duration` | milliseconds | above 0, at most 10 min |
+| `record --timeout`, `record --idle` | milliseconds | above 0; `--timeout` at most 10 min |
+| `wait --timeout`, `wait <ms>` | milliseconds | at most one day |
+| `read --timeout`, `read --scroll --timeout` | milliseconds | above 0 |
+| `read-urls --timeout` | seconds | 1 to 60 s; less than 1 counts as 1, more than 60 as 60 |
+| `mouse click-batch` and `stroke --delay` | milliseconds | 0 to 1000 |
+| `--idle-timeout`, `ardia mcp --timeout` and `--idle-timeout`, `AGENT_BROWSER_DEFAULT_TIMEOUT` | milliseconds | |
+| `ardia call --timeout`, `ardia on --timeout` | seconds | at most 600 s, at most a day |
+| `ardia scripts test --wait` | seconds | 0 or more |
+| `ardia on --idle`, `ardia events --idle` | refused; give `30m` | at least `1m`; `s`, `m`, `h` and `d` only |
+
+In a script, times are milliseconds as in Playwright, or text with a unit (`{ timeout: "5s" }`, `sleep("500ms")`);
+`readUrls({ timeout })` is the exception, seconds, like the command. MCP's `timeoutMs` and `page.cdp()`'s `{ timeout }`
+pass `<n>ms`, so they never cause a note.
 
 Each has an environment variable, and a flag wins over it: `ARDIA_PORT`, `ARDIA_WS`, `ARDIA_DATA_DIR`. The
 endpoint comes from `--ws`, else `--port`, else `$ARDIA_WS`, else `$ARDIA_PORT`, else `$ARDIA_CDP_URL`, else
@@ -581,6 +600,16 @@ the target's frame count as delivered when another frame, deeper in the page, ho
 frame focused inside it), as after a press into that button. Chrome delivers this input to a background tab as to the one
 on screen; a failure there is a frame this check missed, not a hidden tab. The listeners add no DOM and nothing the
 page's world can enumerate.
+
+After a navigation the browser holds back clicks and keys until the new page has shown its first frame, for up to 4 s
+(inserted text and `eval` still get through). When frames are late, as they can be with the display asleep, a command
+that came right after `open` lost its input there. So the first input to each document waits for the page's first
+`paint` entry, or until 4.5 s after the navigation's answer, before it aims or focuses, so a page that shifts meanwhile
+isn't clicked in the wrong place. A document is asked once: a page that stays blank delays its first input only, and
+one that has painted, or is older, costs one read. Lost or unacknowledged input is followed by one more check (1.5 s at
+most), then counted again: when no animation frame comes within 0.4 s, the error keeps its code (`input_not_delivered`
+or `outcome_unknown`), carries `reason: "no_frames"` in its data and says that the page isn't drawing frames, instead
+of suspecting an overlay.
 
 Held keys and buttons are tracked before each dispatch, and a gesture that's interrupted releases them in a
 bounded (2 s), shielded `finally`; `keydown` and `mouse down` stay held across commands on purpose (and keep the
@@ -1818,8 +1847,10 @@ version of that unsound: e7f251520 and the commits before it).
   `--port` server sets the override where the tab is, as before. Telemetry: `viewport_set` on the command event;
   watch `error_code` `viewport_needs_hidden_tab` and `viewport_unsupported` on `set`.
 - Ardia takes a limited number of control connections and turns the next one away before reading anything (on Linux Bun
-  reports that as `connect ECONNRESET`, or sometimes `EPIPE` on the first write, `connectFailure`). `controlCall` tries again every 100 ms for up to 2 s, within
-  its own timeout. If none frees up, `set viewport` answers `unreachable` and says too many programs are connected, never
+  reports that as `connect ECONNRESET`, or sometimes `EPIPE` on the first write, and macOS can report `ENOTCONN` there,
+  `connectFailure`). Until Ardia has answered `hello` nothing else was sent, so `controlCall` tries again every 100 ms
+  for up to 2 s, within its own timeout; after that answer only reads such as `windows` are sent a second time. If none
+  frees up, `set viewport` answers `unreachable` and says too many programs are connected, never
   `viewport_needs_hidden_tab`.
 
 A refused `Target.attachToTarget` also says what Ardia's own tab list has for that page (`ardia windows`): the tab and
@@ -3145,7 +3176,7 @@ HOME=/tmp/ardia-cli-home ARDIA_CLI_URL=file:///tmp/ardia-cli-out/ardia-cli-0.0.1
 Any Chromium works for `--port`: `chromium --headless=new --remote-debugging-port=<port> --user-data-dir=<scratch>`.
 
 `bun run test` in `plugins/cli/ts` runs the unit and process tests (`ts/tests`, every file but the parity runner's
-and the m3 replay corpus, one `bun test` process per file through `ts/scripts/test-runner.ts`, see the README's Test); `bun run test:replay` runs the replay corpus by itself. Tests that run the program need it built first (`sh scripts/build.sh`, giving `ts/dist/ardia-ts` and
+the m3 replay corpus and the old calls, one `bun test` process per file through `ts/scripts/test-runner.ts`, see the README's Test); `bun run test:replay` runs the replay corpus by itself, and `bun run test:old-calls` the old calls (below), so no other test file takes their CPU. Tests that run the program need it built first (`sh scripts/build.sh`, giving `ts/dist/ardia-ts` and
 its addon; `ARDIA_TS_CLI` names another build). Besides the browse tests (Testing it, above) they cover config and
 theme commands, userscripts (matching, import confinement, store rollback and recovery, symlink refusal), hooks,
 plugins, skills, telemetry and feedback against local stubs, and `ts/tests/shipping/`: `build-smoke.test.ts`
@@ -3159,6 +3190,14 @@ at; `ts/tests/oracle-fixtures.ts` loads them): argparse on macOS and Linux, the 
 `m3-pure-linux.json` where Linux's libm gives `random.gauss` other digits), the scrubber, JSON redaction,
 `read --http`'s charset and network cases, and the rest. `bun run typecheck` and `bun run typecheck:harness` type-check
 the program and the browse harness.
+
+**Old calls keep their old answers.** `ts/tests/old-calls/` runs a fixed list of calls that worked in 0.11.0 against
+headless Chrome and compares stdout, the exit code and `--json` with `expected.json`, which holds what the program
+built from the tag `cli-v0.11.0` answered. It runs the list a third time with `ARDIA_HOST` and a leftover
+`remote-hosts.json` set, which must change nothing. New behavior needs a new flag or name; a change made on purpose is
+named in `calls.ts` (`accepted`, `addedJson`), never stored over the old answer. `ARDIA_M3_CHROME=<chrome> bun
+tests/old-calls/capture.ts` builds the tag and writes the file again, and stops if an answer changes between two runs.
+On CI it uses the runner's own Chrome; elsewhere set `ARDIA_M3_CHROME`, or it's skipped.
 
 CI (`.github/workflows/cli.yml`) runs on every pull request, where `route` skips the rest when nothing under
 `plugins/cli` changed but its docs and `bench`, and on pushes to `main` that touch `plugins/cli`:
@@ -3964,16 +4003,28 @@ The same CLI, with these differences:
 
 - A fresh installation uses `${XDG_DATA_HOME:-~/.local/share}/ardia-gpui` for the socket and its `Chromium`
   subdirectory for the control file and profiles. An adopted profile can still use the flat data directory
-  `${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia`. See How it finds Ardia. The legacy config folder is
-  `<data dir>/config` (`${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia/config` by default, which the app
-  reads too; on macOS the default is `~/.config/ardia`), so `hooks.json` lives there as well for an Ardia that binds its
-  socket beside it; the current app, whose socket is in `ardia-gpui`, reads `$HOME/.config/ardia/hooks.json` as on
-  macOS, so the `hooks` commands use the file of the app whose socket they would reach, and `hooks run` watches the file
-  of the app it connected to, switching before it subscribes when it reaches the other one. CLI home
+  `${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia`. See How it finds Ardia. The default config folder
+  (`config.json`, `themes/`, `plugins/`) is `${XDG_CONFIG_HOME:-~/.config}/ardia` (or `<data dir>/config` with
+  `--data-dir` or `$ARDIA_DATA_DIR`), matching the GPUI app; `ARDIA_CONFIG_HOME` and relative `XDG_CONFIG_HOME` are
+  ignored. A pure legacy install with no `ardia-gpui` data dir and no root config files still falls back to
+  `${XDG_CONFIG_HOME:-~/.config}/ardia/config`. The older `config/` folder
+  (under `$ARDIA_CONFIG_HOME/ardia` when that is an absolute path) is never moved or changed by this. What it still
+  holds is named on stderr with the command that brings it over: settings by the `config` commands, themes by
+  `theme list` and `theme use`, plugins by `plugins list`. Once the new `config.json` exists, only `config path` and
+  `config check` still mention older settings. Creating `config.json` leaves `theme` out when the older folder has a
+  `config.json` so a theme picked there stays active, and the `theme` commands work there until the new `config.json`
+  has a `theme`. The app follows the `XDG_CONFIG_HOME` it was started with: a program that sets its own for the commands
+  it runs makes `ardia` use another folder than the app. The legacy hooks folder is `<data dir>/config`
+  (`${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia/config` by default, which the old app reads too; on
+  macOS the default is `~/.config/ardia`), so `hooks.json` lives there for an Ardia that binds its socket beside it;
+  the current app, whose socket is in `ardia-gpui`, reads the first `hooks.json` found in
+  `${XDG_CONFIG_HOME:-~/.config}/ardia`, the older `config/` folder and `~/.config/ardia`, so the
+  `hooks` commands use the file of the app whose socket they would reach, and `hooks run` watches the file of the app
+  it connected to, switching before it subscribes when it reaches the other one. CLI home
   `${XDG_DATA_HOME:-~/.local/share}/ardia/cli`, bin dir `~/.local/bin`, hooks log
   `${XDG_STATE_HOME:-~/.local/state}/ardia/hooks.log` (rotated at 5 MB as on macOS). An `XDG_*_HOME` that isn't an
   absolute path is ignored, as the XDG spec, systemd and the engine's CLI installer do, except `XDG_CONFIG_HOME` (and
-  `ARDIA_CONFIG_HOME`) for the data dir and config folder, where Chromium takes any non-empty value.
+  `ARDIA_CONFIG_HOME`) for the flat data dir and legacy hooks folder, where Chromium takes any non-empty value.
 - `ardia hooks install` writes `${XDG_CONFIG_HOME:-~/.config}/systemd/user/dev.ardia.hooks.service` (`Type=exec`,
   `ExecStart` the installed `current/bin/ardia hooks run --log <log>`, `WorkingDirectory` the home folder (the
   installing shell's folder when `XDG_DATA_HOME` is relative), `PATH`

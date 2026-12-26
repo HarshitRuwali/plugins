@@ -20,6 +20,7 @@ import { frameOrMain } from "./shared.ts";
 import { formatG } from "../../util/numbers.ts";
 import { reprText } from "../../util/repr.ts";
 import { truthy } from "../../util/plain-values.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 const URL_EVENTS = new Set(["Page.frameNavigated", "Page.navigatedWithinDocument"]);
 const WAIT_BACKOFF = [0.025, 0.05, 0.1];
@@ -93,11 +94,11 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
   if (!VALID_STATES.has(wanted)) throw new Usage(`--state takes visible, hidden, attached or detached, not ${wanted}`, null, "usage");
   const regex = options["regex"] === undefined ? null : validatedRegex(options["regex"] as string, options["flags"]);
   const rawTimeout = options["timeout"];
-  const timeout = rawTimeout !== undefined ? Number(rawTimeout) / 1000 : ctx.timeout;
+  const timeout = rawTimeout !== undefined ? (unitMillis(rawTimeout) ?? Number(rawTimeout)) / 1000 : ctx.timeout;
   if (rawTimeout !== undefined && (String(rawTimeout).trim() === "" || !Number.isFinite(timeout) || timeout < 0)) {
-    throw new Usage(`--timeout takes milliseconds, not ${rawTimeout}`);
+    throw new Usage(`--timeout takes milliseconds, 500ms, 30s or 2m, not ${rawTimeout}`);
   }
-  const plain = Object.keys(options).length === 0 && args.length > 0 ? plainNumber(args[0] as string) : undefined;
+  const plain = Object.keys(options).length === 0 && args.length > 0 ? plainNumber(args[0] as string) ?? (args.length === 1 ? unitMillis(args[0]) : undefined) : undefined;
   if ((rawTimeout !== undefined && timeout > MAX_GIVEN) || (plain !== undefined && plain / 1000 > MAX_GIVEN)) {
     throw new Usage(`waits are capped at one day (${Math.trunc(MAX_GIVEN * 1000)} ms); wait again for longer`);
   }

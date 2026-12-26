@@ -5,6 +5,7 @@ import { BrowseError, CdpError, CdpTimeout, ConnectionLost, Gated, NotFocusable,
 import { LIBRARY, PAGE_FOCUS_INSIDE } from "../js/index.ts";
 import { flag } from "../metrics.ts";
 import { whereAppHas } from "./apptabs.ts";
+import { firstFrame } from "./frames-drawn.ts";
 import * as oopif from "./oopif.ts";
 import { CONSOLE_LIMIT, consoleEntry, ERROR_LIMIT, errorEntry, type Json, NetworkLog, record, Ring } from "./records.ts";
 import type { State } from "./state.ts";
@@ -798,6 +799,7 @@ export class Page {
   }
 
   async focusElement(element: Element): Promise<void> {
+    await firstFrame(this);
     try {
       await this.send("DOM.focus", { backendNodeId: element.backendId }, { session: this.sessionFor(element.frame) });
     } catch (error) {

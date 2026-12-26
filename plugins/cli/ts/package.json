@@ -6,8 +6,9 @@
     "typecheck": "tsrs --noEmit -p .",
     "build": "sh scripts/build.sh",
     "typecheck:harness": "tsrs --noEmit -p tests/m3",
-    "test": "bun scripts/test-runner.ts --root=./tests --exclude=tests/parity/** --exclude=tests/m3/replay-corpus.test.ts",
+    "test": "bun scripts/test-runner.ts --root=./tests --exclude=tests/parity/** --exclude=tests/m3/replay-corpus.test.ts --exclude=tests/old-calls/**",
     "test:replay": "bun test ./tests/m3/replay-corpus.test.ts",
+    "test:old-calls": "bun test ./tests/old-calls/old-calls.test.ts",
     "test:parity": "bun scripts/test-runner.ts --root=./tests/parity --file-timeout=900000"
   },
   "devDependencies": {

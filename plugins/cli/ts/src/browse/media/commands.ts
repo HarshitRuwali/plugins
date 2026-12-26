@@ -593,10 +593,10 @@ export async function cmdPdf(ctx: Ctx, argv: string[]): Promise<Result> {
   let sideways = landscape;
   const params: Record<string, unknown> = { printBackground: true, landscape };
   const rawFormat = options["format"];
-  if (typeof rawFormat === "string") {
-    const formatName = rawFormat.trim().toLowerCase();
-    const size = Object.hasOwn(PDF_FORMATS, formatName) ? PDF_FORMATS[formatName] : undefined;
-    if (!size) throw new Usage(`--format takes ${Object.keys(PDF_FORMATS).join(", ")}`);
+  const formatName = typeof rawFormat === "string" ? rawFormat.trim().toLowerCase() : null;
+  const size = formatName !== null && Object.hasOwn(PDF_FORMATS, formatName) ? PDF_FORMATS[formatName] : undefined;
+  const ignored = formatName !== null && size === undefined ? `--format ${String(rawFormat)} ignored; it takes ${Object.keys(PDF_FORMATS).join(", ")}` : null;
+  if (size !== undefined) {
     params["paperWidth"] = size[0];
     params["paperHeight"] = size[1];
     sideways ||= size[0] > size[1];
@@ -614,7 +614,9 @@ export async function cmdPdf(ctx: Ctx, argv: string[]): Promise<Result> {
   const file = ctx.path(args[0] as string);
   makeParents(file);
   writeBytes(file, Buffer.from(String(result["data"] ?? ""), "base64"));
-  return new Result({ path: args[0] }, `✓ PDF saved to ${args[0]}`);
+  const saved = new Result({ path: args[0] }, `✓ PDF saved to ${args[0]}`);
+  saved.notice = ignored;
+  return saved;
 }
 
 export function comparison(before: Uint8Array, after: Uint8Array, threshold: number, output: string | null): Record<string, unknown> {

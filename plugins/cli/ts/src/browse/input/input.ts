@@ -1,5 +1,6 @@
 import { Cancelled, later, shield, sleep, withSignal } from "../cdp/cancel.ts";
 import { BrowseError, ConnectionLost, OutcomeUnknown } from "../daemon-errors.ts";
+import { firstFrame } from "../state/frames-drawn.ts";
 import { Page, type PageInput, type Viewport, type Element } from "../state/page.ts";
 import { nativeKey } from "../state/tabtools.ts";
 import { roundCoordinate } from "./human.ts";
@@ -150,7 +151,10 @@ export class Input implements PageInput {
   }
 
   async gesture<T>(action: string, run: () => Promise<T>, options: GestureOptions = {}): Promise<T> {
-    if (!options.allowHidden && !this.holding) await this.page.requireVisible();
+    if (!this.holding) {
+      if (!options.allowHidden) await this.page.requireVisible();
+      await firstFrame(this.page, !options.allowHidden);
+    }
     let result: T;
     try {
       result = await run();

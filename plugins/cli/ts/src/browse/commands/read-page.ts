@@ -27,6 +27,7 @@ import { frameOrMain } from "./shared.ts";
 import { urljoin } from "../../util/url.ts";
 import { formatG } from "../../util/numbers.ts";
 import { codePointCount } from "../../util/codepoints.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export async function readScoped(page: Page, given: string, selector: string): Promise<[string, string]> {
   let frame = given;
@@ -206,7 +207,7 @@ async function readFast(ctx: Ctx, options: Record<string, unknown>): Promise<Res
   const page = await ctx.state.page();
   await page.refreshFrames();
   const filter = (options["filter"] as string | undefined) ?? null;
-  const seconds = Math.min(Number(options["timeout"] || 10000) / 1000, FAST_PROBE_SECONDS);
+  const seconds = Math.min((unitMillis(options["timeout"]) ?? Number(options["timeout"] || 10000)) / 1000, FAST_PROBE_SECONDS);
   const probe: Probe = { tried: [], binary: null };
   const found = /^https?:/iu.test(page.url) ? await fastRead(page.url, seconds, fetchUrl, { outline: options["outline"], filter }, false, probe) : null;
   if (found !== null) {

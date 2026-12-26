@@ -344,8 +344,12 @@ describe("screenshot, pdf, diff, highlight", () => {
     await cmdPdf(ctx, ["out/ledger.pdf", "--format", "ledger"]);
     expect(printed()).toEqual({ printBackground: true, landscape: false, paperWidth: 17, paperHeight: 11 });
     expect(sentSince(beforeLedger).map((entry) => entry.method)).toEqual(["Runtime.callFunctionOn", "Page.printToPDF", "Runtime.callFunctionOn"]);
-    await expect(cmdPdf(ctx, ["out/bad.pdf", "--format", "B5"])).rejects.toThrow("--format takes letter, legal, tabloid, ledger, a0, a1, a2, a3, a4, a5, a6");
-    await expect(cmdPdf(ctx, ["out/bad.pdf", "--format", "constructor"])).rejects.toThrow("--format takes letter, legal, tabloid, ledger, a0, a1, a2, a3, a4, a5, a6");
+    for (const unknown of ["B5", "constructor"]) {
+      const saved = await cmdPdf(ctx, ["out/other.pdf", "--format", unknown]);
+      expect(saved.text).toBe("✓ PDF saved to out/other.pdf");
+      expect(saved.notice).toBe(`--format ${unknown} ignored; it takes letter, legal, tabloid, ledger, a0, a1, a2, a3, a4, a5, a6`);
+      expect(printed()).toEqual({ printBackground: true, landscape: false, preferCSSPageSize: true });
+    }
     await expect(cmdPdf(ctx, [])).rejects.toThrow("Usage: ardia browse pdf <path>");
   });
 

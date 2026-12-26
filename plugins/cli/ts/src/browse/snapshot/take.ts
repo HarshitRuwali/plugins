@@ -13,7 +13,7 @@ import { ambiguousControls, type Clue, CLUE_OF, compactTree, noteOf, type Trimme
 import { add, flag } from "../metrics.ts";
 import { advance } from "./epoch.ts";
 import { foldLines } from "./fold.ts";
-import { interactiveRows, labelsForRepeats, line as renderLine, type Listed, render, renderListed, renderRows } from "./render.ts";
+import { interactiveRows, labelsForRepeats, type Listed, render, renderListed, renderRows } from "./render.ts";
 import { type Node, walk } from "./tree.ts";
 
 export const MAX_CLUES = 24;
@@ -41,7 +41,6 @@ export type Shot = {
   info: Collected | null;
   whole: boolean;
   tidy: boolean;
-  interactive: boolean;
 };
 
 export function lineRefs(line: Line): readonly string[] {
@@ -183,16 +182,7 @@ export async function shoot(state: State, page: Page, options: ShootOptions = {}
       tier: tierOf(entry.node, entry.ref),
     }));
   } else {
-    const rendered = renderRows(shown, { compact, depth, urls }, notes);
-    listed = rendered.map((row) => ({
-      text: row.text,
-      ref: row.node.ref ?? null,
-      key: renderLine({ ...row.node, ref: null }, 0, urls, null, row.note).slice(2),
-      level: row.level,
-      node: row.node,
-      note: row.note ?? null,
-    }));
-    lines = rendered.map((row) => ({
+    lines = renderRows(shown, { compact, depth, urls }, notes).map((row) => ({
       text: row.text,
       level: row.level,
       ref: row.node.ref,
@@ -203,7 +193,7 @@ export async function shoot(state: State, page: Page, options: ShootOptions = {}
   }
   if (fold) lines = foldLines(lines, urls, shown);
   const whole = !(depth !== null || selector) && info?.modal == null;
-  return { nodes, shown, lines, listed, info, whole, tidy, interactive };
+  return { nodes, shown, lines, listed, info, whole, tidy };
 }
 
 export type Committed = { refs: Ref[]; epoch: number };
@@ -228,7 +218,7 @@ export async function commit(state: State, page: Page, shot: Shot, text: string,
 }
 
 export function contentLines(shot: Shot): Line[] {
-  if (!shot.interactive) return shot.lines.flatMap((line) => (line.source ? line.source : [line]));
+  if (shot.listed === null) return shot.lines.flatMap((line) => (line.source ? line.source : [line]));
   return renderRows(shot.shown).map((row) => ({ text: row.text, level: row.level, ref: row.node.ref, node: row.node, tier: tierOf(row.node, row.node.ref) }));
 }
 

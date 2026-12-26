@@ -160,6 +160,7 @@ export function serviceUnit(paths: AgentPaths, launcher: string, pathEnv: string
   const command = [launcher, "hooks", "run", "--log", logPath(paths)].map((part) => systemdQuote(part)).join(" ");
   const pinned = [`PATH=${pathEnv || DEFAULT_PATH}`, "ARDIA_DATA_DIR="];
   if (paths.ardiaConfigHome !== null) pinned.push(`ARDIA_CONFIG_HOME=${paths.ardiaConfigHome}`);
+  if (paths.configHome !== null && paths.configHome !== join(paths.home, ".config")) pinned.push(`XDG_CONFIG_HOME=${paths.configHome}`);
   if (paths.ardiaDataHome !== null) {
     pinned.push(`XDG_DATA_HOME=${paths.ardiaDataHome}`);
     if (join(paths.ardiaDataHome, "ardia", "cli") !== paths.cliHome) pinned.push(`ARDIA_CLI_HOME=${paths.cliHome}`);

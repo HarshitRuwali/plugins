@@ -362,6 +362,31 @@ describe("Wave 8 local script macros (runPlan & paginateAll)", () => {
     expect(seen.some((a) => a[0] === "snapshot" && a.includes("--cached"))).toBe(true);
   });
 
+  test("a runPlan step's time takes a number of milliseconds or a unit, whether it sleeps, waits or limits an action", async () => {
+    const slept: unknown[] = [];
+    const ran: unknown[] = [];
+    const { result } = await runScript(
+      `return await page.runPlan([
+        { action: "sleep", ms: "500ms" },
+        { action: "sleep", ms: "0.02s" },
+        { action: "sleep", ms: 30 },
+        { action: "sleep" },
+        { action: "wait", ms: "40ms" },
+        { action: "wait", ms: 50 },
+        { action: "wait", selector: "#done", options: { timeout: "5s" } },
+        { action: "click", selector: "#go", options: { timeout: "2s" } },
+      ]);`,
+      (req) => {
+        if (req["op"] === "sleep") slept.push(req["ms"]);
+        else ran.push([...((req["argv"] as string[]) ?? []), ...(req["timeout_ms"] === undefined ? [] : [req["timeout_ms"]])]);
+        return { ok: true, text: "ok", data: {} };
+      },
+    );
+    expect((result["value"] as Record<string, unknown>)["ok"]).toBe(true);
+    expect(slept).toEqual([500, 20, 30, 0, 50]);
+    expect(ran).toEqual([["wait", "40ms"], ["wait", "#done", "--timeout", "5s"], ["click", "#go", 2000]]);
+  });
+
   test("page.paginateAll extracts rows across pages, deduplicates typed/missing keys, waits for delayed updates, and rejects maxPages: 0", async () => {
     let pageNum = 0;
     let delayedReads = 0;

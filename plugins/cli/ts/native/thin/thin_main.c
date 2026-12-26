@@ -44,33 +44,6 @@ static bool core_carries_build(const char *core_path) {
   return found;
 }
 
-static bool is_local_host(const char *s) {
-  static const char local[] = "local";
-  for (size_t i = 0; i < 5; i++) {
-    unsigned char c = (unsigned char)s[i];
-    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
-    if (c != (unsigned char)local[i]) return false;
-  }
-  return s[5] == '\0';
-}
-
-static bool remote_host_may_apply(void) {
-  const char *host = env_nonempty("ARDIA_HOST");
-  if (host != NULL) {
-    return !is_local_host(host);
-  }
-  if (env_nonempty("ARDIA_REMOTE_HOSTS_PATH") != NULL) {
-    return true;
-  }
-  char path[PATH_MAX];
-  const char *home = env_nonempty("HOME");
-  if (home == NULL) return false;
-  int n = snprintf(path, sizeof(path), "%s/.config/ardia/remote-hosts.json", home);
-  if (n <= 0 || (size_t)n >= sizeof(path)) return true;
-  struct stat st;
-  return stat(path, &st) == 0 || errno != ENOENT;
-}
-
 int main(int argc, char **argv) {
   hold_standard_descriptors();
   double start_wall = wall_ms();
@@ -111,7 +84,6 @@ int main(int argc, char **argv) {
       || env_nonempty("ARDIA_CDP_URL")
       || env_nonempty("AGENT_BROWSER_CDP")
       || env_nonempty("AGENT_BROWSER_IDLE_TIMEOUT_MS")
-      || remote_host_may_apply()
       || !check_env_utf8()
       || !check_bool_envs_ascii()
       || access(addon_path, R_OK) != 0) {

@@ -12,6 +12,7 @@ import { extractHtml, llmsCandidates, llmsHrefs, llmsLinks, MARKDOWN_TYPES, MAX_
 import { groupThousands } from "../../util/numbers.ts";
 import { trimSpace } from "../../util/space.ts";
 import { urljoin, urlsplit } from "../../util/url.ts";
+import { unitMillis } from "../../util/duration.ts";
 
 export const ACCEPT = "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5";
 export const USER_AGENT = "ardia-browse-read/1";
@@ -466,7 +467,7 @@ export function looksLikeAppShell(html: string): boolean {
 
 export async function run(given: string, options: ReadOptions, globalOptions: ReadOptions, guard: HopGuard | null = null): Promise<Result> {
   const url = normalizeUrl(given);
-  const timeout = Number(options["timeout"] || 10000) / 1000;
+  const timeout = (unitMillis(options["timeout"]) ?? Number(options["timeout"] || 10000)) / 1000;
   const speculative = Boolean(options["speculative"]);
   const filter = (options["filter"] as string | undefined) ?? null;
   if (options["fast"]) {

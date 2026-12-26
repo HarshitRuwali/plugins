@@ -33,8 +33,8 @@ export class ConnectionLost extends BrowseError {
 }
 
 export class OutcomeUnknown extends BrowseError {
-  constructor(action: string, why: string) {
-    super(`${why}; the outcome of ${action} is unknown, so it wasn't retried`, null, "outcome_unknown");
+  constructor(action: string, why: string, data: ErrorData | null = null) {
+    super(`${why}; the outcome of ${action} is unknown, so it wasn't retried`, data, "outcome_unknown");
   }
 }
 

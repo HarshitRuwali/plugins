@@ -11,6 +11,7 @@ import { lstrip, trimSpace, trimSpaceEnd } from "./util/space.ts";
 import { strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
 import { JsonDecodeError, loadJson, Refused, TooDeepToJudge, utf8Failure } from "./util/json-decode.ts";
+import { unitMillis } from "./util/duration.ts";
 
 export const MAX_TIMEOUT = 600;
 const MAX_STDIN_PARAMS = 1024 * 1024;
@@ -33,9 +34,14 @@ const DESCRIPTOR_FIELDS = new Set(["description", "mutates", "mutating", "params
 
 const PLAIN_SECONDS = /^([0-9]+\.?[0-9]*|\.[0-9]+)$/;
 
+function secondsGiven(text: string): number {
+  const millis = unitMillis(text);
+  return millis === undefined ? Number(text) : millis / 1000;
+}
+
 function acceptsSeconds(text: string): boolean {
-  if (!PLAIN_SECONDS.test(text)) return false;
-  const value = Number(text);
+  if (unitMillis(text) === undefined && !PLAIN_SECONDS.test(text)) return false;
+  const value = secondsGiven(text);
   return Number.isFinite(value) && value > 0 && value <= MAX_TIMEOUT;
 }
 
@@ -296,7 +302,7 @@ export async function runCall(context: Context, parsed: Parsed): Promise<number>
   const method = parsed.values.get("method") as string;
   const dataDir = parsed.values.get("data_dir");
   const timeoutText = parsed.values.get("timeout");
-  const timeout = timeoutText === undefined ? CALL_TIMEOUT : Number(timeoutText);
+  const timeout = timeoutText === undefined ? CALL_TIMEOUT : secondsGiven(timeoutText);
   let params: JsonObject | undefined;
   try {
     plainText(method, "METHOD");

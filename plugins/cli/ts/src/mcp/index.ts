@@ -24,6 +24,7 @@ import { stripLoneSurrogates } from "../browse/untrusted.ts";
 import { DEFAULT_REPL_IDLE_TIMEOUT_MS, McpServer, serveStdio } from "./server.ts";
 import type { Daemon, DaemonAnswer, DaemonRequest } from "./tools.ts";
 import { formatG } from "../util/numbers.ts";
+import { unitMillis } from "../util/duration.ts";
 
 const VALUE_FLAGS: Readonly<Record<string, string>> = {
   "--port": "port",
@@ -41,9 +42,8 @@ const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 const FALLBACK_DEADLINE_S = 960;
 const PLUGIN_REFUSED = 77;
 const USAGE_STATUS = 2;
-export const ORPHAN_CHECK_INTERVAL_MS = 30_000;
 
-export const MCP_HELP = `Usage: ardia [--port N] [--session S] mcp [--read-only] [--port N] [--session S] [--namespace NS] [--data-dir DIR] [--agent NAME] [--title TEXT] [--idle-timeout MS] [--socket PATH]
+export const MCP_HELP = `Usage: ardia [--port N] [--session S] mcp [--read-only] [--port N] [--session S] [--namespace NS] [--data-dir DIR] [--agent NAME] [--title TEXT] [--timeout T] [--idle-timeout T] [--socket PATH]
 
 Runs a Model Context Protocol server on stdin/stdout (newline-delimited JSON-RPC or Content-Length framing)
 that drives the Ardia browser through the browse daemon, with browser_profiles, browser_repl and browser_act
@@ -55,6 +55,8 @@ that drives the Ardia browser through the browse daemon, with browser_profiles, 
 
 --read-only restricts the server to read-only inspection tools (browser_profiles, browser_read).
 --socket PATH talks to an already running daemon socket instead of starting one.
+--timeout and --idle-timeout take 500ms, 30s or 2m; a plain number is milliseconds. --idle-timeout forgets the REPL's
+variables after that long without a call; without it they stay.
 `;
 
 export const MANAGE_ACTIONS: ReadonlySet<string> = new Set(["install", "uninstall", "status"]);
@@ -507,8 +509,8 @@ export class SessionDaemon implements Daemon {
     let timeout: Value = defaultTimeout;
     const givenTimeout = this.found.value("timeout");
     if (givenTimeout !== undefined) {
-      const parsed = Number(givenTimeout);
-      if (!Number.isInteger(parsed) || parsed <= 0) throw new BrowseError("--timeout takes a positive whole number of milliseconds", 2, "usage");
+      const parsed = unitMillis(givenTimeout) ?? Number(givenTimeout);
+      if (!Number.isInteger(parsed) || parsed <= 0) throw new BrowseError("--timeout takes a positive whole number of milliseconds, or 30s, 2m, 500ms", 2, "usage");
       timeout = BigInt(parsed);
       entries.set("timeout_ms", timeout);
     }
@@ -880,36 +882,6 @@ export function mcpManageMain(parsed: ManageCall | { error: string }): number {
   return manageMain(parsed.manage, (text) => process.stdout.write(text));
 }
 
-export function parentAlive(initialPpid: number, currentPpid: number = process.ppid, probe: (pid: number) => boolean = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code !== "ESRCH";
-  }
-}): boolean {
-  if (initialPpid <= 1) return true;
-  if (currentPpid <= 1 || currentPpid !== initialPpid) return false;
-  return probe(initialPpid);
-}
-
-export function startOrphanWatchdog(
-  initialPpid: number,
-  intervalMs: number,
-  onOrphan: () => void,
-  check: () => boolean = () => parentAlive(initialPpid),
-): () => void {
-  if (initialPpid <= 1 || intervalMs <= 0) return () => undefined;
-  const timer = setInterval(() => {
-    if (!check()) {
-      clearInterval(timer);
-      onOrphan();
-    }
-  }, intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
-}
-
 export function lifecycleLog(event: "startup" | "shutdown", fields: Record<string, unknown>): string {
   return `${JSON.stringify({ event, source: "ardia-mcp", pid: process.pid, ppid: process.ppid, timestamp: new Date().toISOString(), ...fields })}\n`;
 }
@@ -935,9 +907,9 @@ export async function mcpMain(parsed: McpArgs | { error: string }): Promise<numb
   const idleRaw = parsed.found.value("idle_timeout");
   let replIdleTimeoutMs = DEFAULT_REPL_IDLE_TIMEOUT_MS;
   if (idleRaw !== undefined) {
-    const parsedIdle = Number(idleRaw);
+    const parsedIdle = unitMillis(idleRaw) ?? Number(idleRaw);
     if (!Number.isInteger(parsedIdle) || parsedIdle < 0) {
-      stderr("ardia: --idle-timeout takes a non-negative whole number of milliseconds\n");
+      stderr("ardia: --idle-timeout takes a non-negative whole number of milliseconds, or 30s, 2m, 500ms\n");
       return USAGE_STATUS;
     }
     replIdleTimeoutMs = parsedIdle;
@@ -961,7 +933,6 @@ export async function mcpMain(parsed: McpArgs | { error: string }): Promise<numb
     lifecycleLog("startup", {
       readOnly: parsed.readOnly,
       replIdleTimeoutMs,
-      orphanCheckIntervalMs: ORPHAN_CHECK_INTERVAL_MS,
     }),
   );
   const session = serveStdio(server, process.stdin, (bytes) => new Promise((resolve, reject) => process.stdout.write(bytes, (error) => (error ? reject(error) : resolve()))));
@@ -969,7 +940,6 @@ export async function mcpMain(parsed: McpArgs | { error: string }): Promise<numb
     shutdownReason = reason;
     session.stop();
   };
-  const stopWatchdog = startOrphanWatchdog(process.ppid, ORPHAN_CHECK_INTERVAL_MS, stopWith("parent-exited"));
   process.once("SIGTERM", stopWith("sigterm"));
   process.once("SIGINT", stopWith("sigint"));
   process.once("SIGHUP", stopWith("sighup"));
@@ -977,7 +947,6 @@ export async function mcpMain(parsed: McpArgs | { error: string }): Promise<numb
   try {
     await session.done;
   } finally {
-    stopWatchdog();
     daemon.close();
     stderr(lifecycleLog("shutdown", { reason: shutdownReason, exitCode: 0 }));
   }

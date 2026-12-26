@@ -625,10 +625,10 @@ export function describeRedirect(requested: string | null, landed: string): { re
     reqUrl = new URL(requested);
     endUrl = new URL(landed);
   } catch {
-    return requested !== landed ? { requestedUrl: requested, redirected: true, notice: `→ Redirected from ${requested} to ${landed}` } : null;
+    return requested !== landed ? { requestedUrl: requested, redirected: true, notice: neutralize(`→ Redirected from ${requested} to ${landed}`) } : null;
   }
   if (reqUrl.protocol !== "http:" && reqUrl.protocol !== "https:") {
-    return reqUrl.href !== endUrl.href ? { requestedUrl: requested, redirected: true, notice: `→ Redirected from ${requested} to ${landed}` } : null;
+    return reqUrl.href !== endUrl.href ? { requestedUrl: requested, redirected: true, notice: neutralize(`→ Redirected from ${requested} to ${landed}`) } : null;
   }
   const sameOrigin = reqUrl.origin === endUrl.origin;
   const normPath = (path: string) => (path === "" ? "/" : path);
@@ -639,7 +639,7 @@ export function describeRedirect(requested: string | null, landed: string): { re
   return {
     requestedUrl: requested,
     redirected: true,
-    notice: `→ Redirected from ${requested} to ${landed}`,
+    notice: neutralize(`→ Redirected from ${requested} to ${landed}`),
   };
 }
 
@@ -752,7 +752,6 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
     ...(redirect ? { requestedUrl: redirect.requestedUrl, redirected: true } : {}),
   };
   let text = `✓ ${title}\n  ${page.url}${offscreenNote(state)}`;
-  if (redirect) text += `\n${redirect.notice}`;
   if (ctx.options["lean"] && !pageModes(page).lean) {
     const off = leanOffNotice(page);
     data["lean"] = false;
@@ -847,15 +846,20 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
           },
         };
       }
-      const notices = [snap?.notice, read?.notice].filter((part): part is string => Boolean(part));
+      const notices = [redirect?.notice, snap?.notice, read?.notice].filter((part): part is string => Boolean(part));
       if (notices.length > 0) out.notice = notices.join("\n");
       return out;
     });
   }
   const result = new Result(data, text);
+  result.notice = redirect?.notice ?? null;
   if (reporting) {
     const report = await arrival(ctx, page, cameFrom, priorView);
-    if (report !== null) return attach(result, report);
+    if (report !== null) {
+      const attached = attach(result, report);
+      attached.notice = result.notice;
+      return attached;
+    }
   }
   return result;
 }

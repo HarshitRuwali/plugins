@@ -29,7 +29,7 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **find**: `ardia browse find <role|text|label|placeholder|alt|title|testid|first|last|nth> <value> [action] [text] [--name n] [--exact|--partial]` · `action defaults to click (triggers side effects); pass text, hover, or is <state> to inspect without clicking`
 - **flow**: `ardia browse flow steps [--all]` · `ardia browse flow save <name> [--from n] [--to n] [--param k=v]... [--output s2r1] [--description text]` · `ardia browse flow run <name> [--param k=v]... [--fields a,b.c] [--where field=value]... [--limit n]` · `[--site s] [--timeout 60s]` · `ardia browse flow list [site] | show <name> [--site s] | rm <name> [--site s]`
 - **focus**: `ardia browse focus <sel>`
-- **form**: `ardia browse form [<sel>] [-s <sel>] [--all] [--no-scroll]`
+- **form**: `ardia browse form [<sel>] [-s <sel>] [--all] [--scroll]`
 - **forward**: `ardia browse forward | back`
 - **frame**: `ardia browse frame <sel|@ref|name|url> | frame main`
 - **get**: `ardia browse get text|texts|html|value|values|title|url|count|box|boxes|styles <sel> | attr <sel> <name> | attrs <sel> <name>`
@@ -55,8 +55,8 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **pushstate**: `ardia browse pushstate <url>`
 - **query**: `ardia browse query <sel> [--fields name=<sel>,price=<sel>,url=<sel>@href] [--field k=<sel>] [--limit n] [--all]`
 - **react**: `ardia browse react tree | inspect <id> | renders start | renders stop | suspense [--only-dynamic]`
-- **read**: `ardia browse read [url] --fast [--outline] [--filter <pattern>]` · `ardia browse read [url...] [--tabs | --js | --fetch] [--links <pattern>] [-s <selector>] [--max-chars n] [--stdin] [--limit n] [--timeout ms] [--http] [--auto] [--lean] [--list] [--out <file>] [--nav]` · `ardia browse read [-s <list>] --scroll [--limit rows] [--match <text>] [--timeout ms]` · `ardia browse read --data [--block n|id] [--fields a,b.c] [--where field=value] [--limit n]`
-- **read-urls**: `ardia browse read-urls <url> [url...] [-s <selector>] [--concurrency n] [--timeout s] [--max-chars n]`
+- **read**: `ardia browse read [url] --fast [--outline] [--filter <pattern>]` · `ardia browse read [url...] [--tabs | --js | --fetch] [--links <pattern>] [-s <selector>] [--max-chars n] [--stdin] [--limit n] [--timeout 30s] [--http] [--auto] [--lean] [--list] [--out <file>] [--nav]` · `ardia browse read [-s <list>] --scroll [--limit rows] [--match <text>] [--timeout 30s]` · `ardia browse read --data [--block n|id] [--fields a,b.c] [--where field=value] [--limit n]`
+- **read-urls**: `ardia browse read-urls <url> [url...] [-s <selector>] [--concurrency n] [--timeout 15s] [--max-chars n]`
 - **record**: `ardia browse record start <path.webm> [url] | stop | restart <path.webm> [url]`
 - **reload** (also refresh): `ardia browse reload`
 - **removeinitscript**: `ardia browse removeinitscript <id>`
@@ -74,7 +74,7 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **storage**: `ardia browse storage local|session [get [key] | set <key> <value> | remove <key> | clear]`
 - **stream**: `ardia browse stream enable [--port n] [--input] [--url-file PATH] | disable | status`
 - **styles**: `ardia browse styles <sel> [--property color,margin-top] [--all]`
-- **tab**: `ardia browse tab [list] | new [--label name] [--profile name] [--background] [--lean] [--instant-motion] [url] | clone [--tab <tab>] [--foreground] [--fresh] | <t1|tab-…|label|targetId> | active | close [tab] [--show]`
+- **tab**: `ardia browse tab [list] | new [--label name] [--profile name] [--background] [--lean] [--instant-motion] [url] | clone [--tab <tab>] [--foreground] [--fresh] | <t1|tab-…|label|targetId> | active | focus [tab] | close [tab] [--show]`
 - **text**: `ardia browse text [selector]`
 - **tool**: `ardia browse tool <name> ['{json args}' | -] --yes [--timeout 60s]`
 - **tools**: `ardia browse tools`
@@ -83,5 +83,5 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **uncheck**: `ardia browse uncheck <sel> [--humanize] [--no-changes]`
 - **upload**: `ardia browse upload <sel> <files...>`
 - **vitals**: `ardia browse vitals [url]`
-- **wait**: `ardia browse wait <sel|ms> [--state visible|hidden|attached|detached] | [sel] --text <t> [--exact] | [sel] --regex <re> [--flags <f>] | --url <glob> |` · `--load [load|domcontentloaded|networkidle] | --fn <js> [--timeout ms]`
+- **wait**: `ardia browse wait <sel|ms> [--state visible|hidden|attached|detached] | [sel] --text <t> [--exact] | [sel] --regex <re> [--flags <f>] | --url <glob> |` · `--load [load|domcontentloaded|networkidle] | --fn <js> [--timeout 30s]`
 - **window**: `ardia browse window new [url]`

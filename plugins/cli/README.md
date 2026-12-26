@@ -50,6 +50,7 @@ bun install --frozen-lockfile --ignore-scripts
 sh scripts/build.sh
 bun run test
 bun run test:replay
+ARDIA_M3_CHROME=<chrome> bun run test:old-calls
 bun run test:parity
 ```
 
@@ -59,6 +60,9 @@ file in its own `bun test` process (`ts/scripts/test-runner.ts`; `--jobs`/`ARDIA
 by default). Never `bun test --parallel` on Bun 1.3: it reuses a process across files with `--isolate`, and a garbage
 collection that finalizes an earlier file's stdio inside `spawnSync` can spin that call forever (oven-sh/bun#44581).
 Extra arguments go to each `bun test`, except paths, which pick the files.
+`bun run test:old-calls` compares calls that worked in 0.11.0 with the answers that version gave (`ts/tests/old-calls`,
+see docs/cli.md); without `ARDIA_M3_CHROME` it skips, except on CI.
+
 `bun run test:replay` replays the m3 recordings (`ts/tests/m3/replay-corpus.test.ts`, macOS only) by themselves,
 since the replay diverges when other test files take its CPU (#192). `bun run test:parity` runs the
 parity cases: each `ardia` call in `ts/tests/parity/cases` checked against its captured result (`docs/cli.md` › Test).

@@ -234,14 +234,15 @@ export async function cmdTab(ctx: Ctx, argv: string[]): Promise<Result> {
         ...(redirect ? { requestedUrl: redirect.requestedUrl, redirected: true } : {}),
       };
       let text = page.url || "about:blank";
-      if (redirect) text += `\n${redirect.notice}`;
       if (options["lean"] && !pageModes(page).lean) {
         const off = leanOffNotice(page);
         data["lean"] = false;
         data["leanOff"] = off.code;
         text += `\n${off.text}`;
       }
-      return new Result(data, text);
+      const result = new Result(data, text);
+      result.notice = redirect?.notice ?? null;
+      return result;
     } catch (error) {
       if (createdId !== null) {
         const targetId = createdId;
@@ -265,9 +266,10 @@ export async function cmdTab(ctx: Ctx, argv: string[]): Promise<Result> {
       throw error;
     }
   }
-  if (action === "clone") return cloneTab(ctx, options);
+  const namesLabel = args.length === 1 && state.labels.has(action) && !CLONE_ONLY.some((key) => options[key] !== undefined);
+  if (action === "clone" && !namesLabel) return cloneTab(ctx, options);
   if (action === "close") return closeTab(ctx, args[1]);
-  if (action === "focus") return focusTabCmd(ctx, args[1]);
+  if (action === "focus" && !namesLabel) return focusTabCmd(ctx, args[1]);
   let targetId: string;
   if (action === "active") {
     targetId = await state.takeActive();

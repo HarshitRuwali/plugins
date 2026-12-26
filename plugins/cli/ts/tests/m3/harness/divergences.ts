@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { PAGE_DRAWS, PAGE_FIRST_FRAME } from "../../../src/browse/js/index.ts";
 import type { Message } from "../canon.ts";
 import { load, type Rewrite } from "./normalize.ts";
 import { BROWSE_LIBRARY } from "./paths.ts";
@@ -28,6 +29,15 @@ export const DIVERGENCES: Record<string, Divergence> = {
     python: "nothing: Python never sees out-of-process iframes",
     ts: 'Target.setAutoAttach {"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": iframes only} on the page session after Page.setLifecycleEventsEnabled, and on each iframe session it attaches; replay answers it with an empty result',
     why: "reads and snapshots reach out-of-process iframes in their own sessions (ardia#2812 rows 13, 21)",
+  },
+  "first-frame": {
+    row: null,
+    always: true,
+    decision: "plugins#388: the browser holds back clicks and keys until a new page has shown its first frame",
+    commands: "the first input to each document, and input the page never received",
+    python: "nothing: Python sent the input at once",
+    ts: "Runtime.callFunctionOn with page.first-frame.js.txt before the first input to a document, and with page.draws.js.txt after input that didn't arrive; replay answers that the page has drawn and is drawing",
+    why: "input sent before the first frame is lost, and the error blamed an overlay",
   },
   "temp-tab-marker": {
     row: null,
@@ -199,6 +209,7 @@ export class Rewriter implements Rewrite {
     }
     const current = paramsOf(message);
     if (this.names.has("oopif-auto-attach") && method === "Target.setAutoAttach") return null;
+    if (this.names.has("first-frame") && method === "Runtime.callFunctionOn" && (params["functionDeclaration"] === PAGE_FIRST_FRAME || params["functionDeclaration"] === PAGE_DRAWS)) return null;
     if (this.names.has("shadow-pierce") && method === "DOM.describeNode" && params["pierce"] === true) return null;
     if (this.names.has("shadow-pierce") && method === "Runtime.callFunctionOn" && params["functionDeclaration"] === PIERCE_DOCUMENT) return null;
     if (this.names.has("temp-tab-marker") && method === "Target.createTarget" && String(params["url"] ?? "").startsWith(TEMP_MARKER)) {

@@ -14,6 +14,7 @@ import { isPluginId, MANIFEST, manifestId, manifestProblems, manifestTitle } fro
 import { strOf } from "./util/repr.ts";
 import { isDict, isList, isStr, truthy } from "./util/values.ts";
 import { CliError } from "./util/exceptions.ts";
+import { quoteShellWord } from "./util/shell-words.ts";
 import { JsonDecodeError, JsonValueError } from "./util/json-decode.ts";
 import { EEXIST, effects, ENOENT, exists, fromErrno, isDir, isFile, isSymlink, mkdirs, osError, OsError } from "./util/os-errors.ts";
 
@@ -599,13 +600,39 @@ async function cmdCall(args: Args, io: Io): Promise<number> {
   return 0;
 }
 
+function isRemoteHost(): boolean {
+  try {
+    return resolveRemoteHost() !== null;
+  } catch {
+    return true;
+  }
+}
+
+function noteLegacy(args: Args, io: Io): void {
+  const where = files.places(args["data_dir"] as string | undefined);
+  if (io.broken || where.legacy === undefined || isRemoteHost()) return;
+  const [here, older] = [join(where.folder, "plugins"), join(where.legacy.folder, "plugins")];
+  let names: string[];
+  try {
+    names = isDir(older) ? entries(older) : [];
+  } catch {
+    return;
+  }
+  const count = names.filter((name) => isPluginId(name) && isDir(join(older, name)) && !exists(join(here, name))).length;
+  if (count === 0) return;
+  io.complain(`ardia plugins list: Ardia doesn't read the ${count} ${count === 1 ? "plugin" : "plugins"} in ${older}. Install ${count === 1 ? "it" : "each"} again: ardia plugins install ${quoteShellWord(older)}/NAME`);
+}
+
 export async function runPlugins(verb: string, args: Args, io: Io): Promise<number> {
   switch (verb) {
     case "path":
       io.say(pluginsFolder(args));
       return 0;
-    case "list":
-      return cmdList(args, io);
+    case "list": {
+      const code = await cmdList(args, io);
+      noteLegacy(args, io);
+      return code;
+    }
     case "install":
       return cmdInstall(args, io);
     case "check":

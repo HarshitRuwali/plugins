@@ -366,7 +366,7 @@ export function formSummary(fields: readonly Field[], stop: Stop = null): string
   return `form: ${parts.join(", ")}${stop === null ? "" : `; ${stopNote(stop)}`}`;
 }
 
-async function scanForm(ctx: Ctx, page: Page, frame: string, scope: string | null, all: boolean, scrollDiscover = true): Promise<{ fields: Field[]; submits: SubmitControl[]; stop: Stop }> {
+async function scanForm(ctx: Ctx, page: Page, frame: string, scope: string | null, all: boolean, scrollDiscover = false): Promise<{ fields: Field[]; submits: SubmitControl[]; stop: Stop }> {
   const startLoader = page.loader(frame);
   const wasMain = frame === page.mainFrame;
   const documentMoved = () => page.loader(frame) !== startLoader || !page.frames.has(frame) || (wasMain && page.mainFrame !== frame);
@@ -499,13 +499,13 @@ function submitLine(submits: readonly SubmitControl[]): string {
 }
 
 export async function cmdForm(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });
-  if (args.length > 1) throw new Usage("Usage: ardia browse form [<selector>] [-s <selector>] [--all] [--no-scroll]");
+  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });
+  if (args.length > 1) throw new Usage("Usage: ardia browse form [<selector>] [-s <selector>] [--all] [--scroll]");
   const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;
   const page = await ctx.state.page();
   await page.refreshFrames();
   const frame = frameOrMain(ctx, page);
-  const { fields, submits, stop } = await scanForm(ctx, page, frame, scope, Boolean(options["all"]), !options["no_scroll"]);
+  const { fields, submits, stop } = await scanForm(ctx, page, frame, scope, Boolean(options["all"]), Boolean(options["scroll"]) && !options["no_scroll"]);
   flag("form", true);
   count("form_fields", fields.length);
   const data = { url: page.url, count: fields.length, more: stop !== null, stopped: stop, fields, ...(submits.length > 0 ? { submits } : {}) };

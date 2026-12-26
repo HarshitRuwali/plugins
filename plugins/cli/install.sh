@@ -175,7 +175,6 @@ in_use() {
   for lease in "$1"/.leases/*; do
     [ -f "$lease" ] || continue
     lease_live "$lease" && return 0
-    rm -f "$lease"
   done
   return 1
 }

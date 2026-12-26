@@ -441,7 +441,7 @@ describe("Wave 24: event-driven wait --url, single-call wait selector, and state
     expect(refRes.data).toEqual({ selector: `@${refId}`, waited: "selector" });
   });
 
-  test("cmdForm --all auto-scrolls tall forms to discover lazy sections and restores scroll, while --no-scroll skips scrolling", async () => {
+  test("cmdForm --all --scroll scrolls tall forms to discover lazy sections and restores scroll, while --all alone and --no-scroll never scroll", async () => {
     let scrolledTop = 120;
     let scrolledLeft = 10;
     let maxReached = 0;
@@ -530,11 +530,13 @@ describe("Wave 24: event-driven wait --url, single-call wait selector, and state
       return origCall(fn, args, opts);
     }) as typeof formPage.call;
 
-    const noScrollRes = await cmdForm(formRig.ctx, ["--all", "--no-scroll"]);
-    expect(discoverCalls).toHaveLength(0);
-    expect((noScrollRes.data as { fields: { label: string }[] }).fields.map((f) => f.label)).toEqual(["Name"]);
+    for (const flags of [["--all"], ["--all", "--no-scroll"], ["--scroll"]]) {
+      const still = await cmdForm(formRig.ctx, flags);
+      expect(discoverCalls).toHaveLength(0);
+      expect((still.data as { fields: { label: string }[] }).fields.map((f) => f.label)).toEqual(["Name"]);
+    }
 
-    const allRes = await cmdForm(formRig.ctx, ["--all"]);
+    const allRes = await cmdForm(formRig.ctx, ["--all", "--scroll"]);
     expect(discoverCalls).toHaveLength(1);
     expect(discoverTimeouts).toEqual([3]);
     expect(maxReached).toBeGreaterThanOrEqual(1000);

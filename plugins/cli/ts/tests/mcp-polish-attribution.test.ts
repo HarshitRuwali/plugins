@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import "./libc-loaded.ts";
 import { canonicalAgent, clearCallerOverride, currentCaller, callerWire, setCallerOverride } from "../src/caller.ts";
 import { parseCaller, sameCaller, wire } from "../src/browse/daemon/announce.ts";
-import { lifecycleLog, mcpArgv, parentAlive, startOrphanWatchdog } from "../src/mcp/index.ts";
+import { lifecycleLog, mcpArgv } from "../src/mcp/index.ts";
 import { McpServer } from "../src/mcp/server.ts";
 import { type Daemon, type DaemonAnswer, type DaemonRequest, type ProfileSummary, READ_ONLY_TOOLS, readCall, TOOLS } from "../src/mcp/tools.ts";
 import { pairByTarget } from "../src/browse/state/apptabs.ts";
@@ -140,8 +140,8 @@ describe("MCP read-only mode, profiles, annotations, and idle reset", () => {
     expect(callers).toEqual([{ agent: "codex", title: "Billing audit" }]);
     const first = daemon.requests.find((r) => r.argv[0] === "script")!;
     expect(first.argv).not.toContain("--reset");
-    expect(first.stdin).toContain('state.profile = "p-default";');
-    expect(first.stdin).toContain('state.container = "c-bank";');
+    expect(first.stdin).toContain('__ardiaTabDefaults__?.("p-default", "c-bank");');
+    expect(first.stdin).not.toMatch(/\bstate\./u);
     expect(first.stdin).toContain("await listTabs()");
     expect(first.stdin).toContain("await openTab(null,");
 
@@ -161,6 +161,7 @@ describe("MCP read-only mode, profiles, annotations, and idle reset", () => {
     const third = daemon.requests.filter((r) => r.argv[0] === "script")[2]!;
     expect(third.argv).toContain("--reset");
     expect(expired.content[0]!.text).toContain("idle REPL session expired");
+    expect(third.stdin).toContain('__ardiaTabDefaults__?.("p-work", "c-bank");');
 
     const freshDaemon = new StubDaemon();
     const freshServer = new McpServer({ daemon: freshDaemon, version: "0.12.0", now: () => 5000 });
@@ -171,20 +172,19 @@ describe("MCP read-only mode, profiles, annotations, and idle reset", () => {
     expect(freshScripts[1]!.argv).toContain("--reset");
   });
 
-  test("orphan watchdog detects reparented or exited parent and formats structured lifecycle logs", async () => {
-    expect(parentAlive(500, 1)).toBe(false);
-    expect(parentAlive(500, 600)).toBe(false);
-    expect(parentAlive(500, 500, () => false)).toBe(false);
-    expect(parentAlive(500, 500, () => true)).toBe(true);
+  test("without --idle-timeout the REPL keeps its variables however long it waits, and plain code is sent as written", async () => {
+    const daemon = new StubDaemon();
+    let clock = 0;
+    const server = new McpServer({ daemon, version: "0.12.1", now: () => clock });
+    await rpc(server, "tools/call", { name: "browser_repl", arguments: { code: "const kept = 1;" } });
+    clock += 7 * 24 * 3_600_000;
+    await rpc(server, "tools/call", { name: "browser_repl", arguments: { code: "kept" } });
+    const scripts = daemon.requests.filter((request) => request.argv[0] === "script");
+    expect(scripts.map((request) => request.argv)).toEqual([["script", "--repl", "-"], ["script", "--repl", "-"]]);
+    expect(scripts.map((request) => request.stdin)).toEqual(["const kept = 1;", "kept"]);
+  });
 
-    let fired = 0;
-    const stop = startOrphanWatchdog(500, 5, () => {
-      fired += 1;
-    }, () => false);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    stop();
-    expect(fired).toBe(1);
-
+  test("formats structured lifecycle logs", () => {
     const startup = JSON.parse(lifecycleLog("startup", { readOnly: true })) as Record<string, unknown>;
     expect(startup["event"]).toBe("startup");
     expect(startup["source"]).toBe("ardia-mcp");

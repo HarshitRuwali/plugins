@@ -15,6 +15,7 @@ import {
 } from "../js/index.ts";
 import { flag } from "../metrics.ts";
 import { localRootOffset, mapLocalPoint, sendIn } from "../state/frames.ts";
+import { firstFrame } from "../state/frames-drawn.ts";
 import type { Element, Page } from "../state/page.ts";
 import type { State } from "../state/state.ts";
 import { canUseNativeClickBatch, canUseNativeInput, MAX_CLICK_BATCH_DELAY_MS, MAX_CLICK_BATCH_POINTS, nativeKey, nativeMouseClick, nativeMouseClickBatch, nativeMouseMove, nativeWheel } from "../state/tabtools.ts";
@@ -649,6 +650,7 @@ export async function outsideItsFrame(page: Page, element: Element, x: number, y
 }
 
 export async function targetPoint(page: Page, element: Element, humanize: boolean, checkCover = true, waitForEnabled = false, position: Position | null = null): Promise<Point> {
+  await firstFrame(page);
   let fx = position === null && humanize ? 0.5 + rng().uniform(-0.2, 0.2) : 0.5;
   let fy = position === null && humanize ? 0.5 + rng().uniform(-0.2, 0.2) : 0.5;
   const humanScroll = position === null && humanize && element.frame === page.mainFrame;
