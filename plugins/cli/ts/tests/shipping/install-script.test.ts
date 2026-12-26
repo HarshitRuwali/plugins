@@ -152,6 +152,30 @@ describe.skipIf(!RUNS_HERE)("install.sh on Linux", () => {
     expect(fs.readdirSync(it.cliHome).sort()).toEqual([".lock"]);
   });
 
+  test("pruning never deletes a lease, even one taken while it looks", () => {
+    for (const version of ["0.0.1", "0.0.2"]) expect(it.install(version).status).toBe(0);
+    const leases = path.join(it.cliHome, "0.0.1", ".leases");
+    const reused = path.join(leases, "100");
+    fs.writeFileSync(reused, "old");
+    fs.writeFileSync(path.join(leases, "200"), "");
+    const ps = (running: string) => {
+      const script = ["#!/bin/sh", "for pid; do :; done", `[ "$pid" != 100 ] || { printf new >'${reused}'; exit 1; }`, `[ "$pid" = '${running}' ] && echo 'Wed Jan  1 00:00:01 2020'`];
+      fs.writeFileSync(path.join(it.tools, "ps"), `${script.join("\n")}\n`, { mode: 0o755 });
+    };
+
+    ps("200");
+    let run = it.install("0.0.3");
+    expect(run.status, run.stderr).toBe(0);
+    expect(it.versions()).toEqual(["0.0.1", "0.0.2", "0.0.3"]);
+    expect(fs.readdirSync(leases).sort()).toEqual(["100", "200"]);
+    expect(fs.readFileSync(reused, "utf8")).toBe("new");
+
+    ps("none");
+    run = it.install("0.0.4");
+    expect(run.status, run.stderr).toBe(0);
+    expect(it.versions()).toEqual(["0.0.3", "0.0.4"]);
+  });
+
   test("takes the version from the URL and installs under XDG_DATA_HOME, ignoring a relative one", () => {
     it.loginShell("zsh");
     const data = path.join(it.temp, "xdg-data");
