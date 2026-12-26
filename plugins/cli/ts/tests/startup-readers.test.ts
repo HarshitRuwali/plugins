@@ -493,8 +493,8 @@ test("ardia browse asks again on the same connection until Ardia's DevTools conn
     expect(await ask()).toBe("granted");
     expect([connections, refusals]).toEqual([1, []]);
     releaseControlGrant(file, null, "control.devtoolsEndpoint");
-    refusals = ["Control is off.", "unused"];
-    expect(await failing(ask())).toContain("Control is off.");
+    refusals = ["Ardia couldn't read the DevTools token.", "unused"];
+    expect(await failing(ask())).toContain("couldn't read the DevTools token");
     expect([connections, refusals]).toEqual([2, ["unused"]]);
   } finally {
     releaseControlGrant(file, null, "control.devtoolsEndpoint");
