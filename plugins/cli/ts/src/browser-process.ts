@@ -190,20 +190,20 @@ export function heldLocksOf(pid: number, proc = "/proc"): string[] {
 const LOCK_TRIES = 10;
 const LOCK_PAUSE_MS = 50;
 
-async function linuxLaunchLine(pid: number, pause: () => Promise<void>): Promise<Launch | null | "exited"> {
+export async function linuxLaunchLine(pid: number, pause: () => Promise<void>, proc = "/proc"): Promise<Launch | null | "exited"> {
   for (let tries = 1; ; tries += 1) {
     let title: string;
     try {
-      const read = (part: string) => readFileSync(`/proc/${pid}/${part}`, "utf8");
+      const read = (part: string) => readFileSync(`${proc}/${pid}/${part}`, "utf8");
       const cmdline = read("cmdline");
-      if (cmdline === "") return "exited";
-      const launch = linuxLaunch(cmdline, read("environ"), () => heldLocksOf(pid));
+      const exitedOrStillExecuting = cmdline === "";
+      const launch = exitedOrStillExecuting ? undefined : linuxLaunch(cmdline, read("environ"), () => heldLocksOf(pid, proc));
       if (launch !== undefined) return launch;
       title = exactLaunch(cmdline, "").args.join(" ");
     } catch (error) {
       return ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "") ? "exited" : null;
     }
-    if (tries === LOCK_TRIES) return title;
+    if (tries === LOCK_TRIES) return title === "" ? "exited" : title;
     await pause();
   }
 }

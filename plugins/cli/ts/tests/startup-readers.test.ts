@@ -5,7 +5,7 @@ import { once } from "node:events";
 import net from "node:net";
 import path from "node:path";
 import "./libc-loaded.ts";
-import { answerOf, type Ask, browserProcesses, browserSeen, childProcess, exactLaunch, heldLocksOf, type Launch, linuxLaunch, servesDataDir } from "../src/browser-process.ts";
+import { answerOf, type Ask, browserProcesses, browserSeen, childProcess, exactLaunch, heldLocksOf, type Launch, linuxLaunch, linuxLaunchLine, servesDataDir } from "../src/browser-process.ts";
 import { ControlMissing, fromControl, resolve, resolveInstance } from "../src/browse/endpoint.ts";
 import { ControlFailure, dataTarget, installedDataDir, socketFiles, withSession } from "../src/control.ts";
 import { requireControl } from "../src/control-file.ts";
@@ -407,6 +407,23 @@ test.skipIf(NOT_LINUX)("an exited Ardia its parent hasn't reaped yet is not star
   }
 }, 30000);
 
+test.skipIf(NOT_LINUX)("an Ardia whose program is still being loaded, so its arguments read empty, is looked at again", async () => {
+  const proc = path.join(t.root, "proc");
+  const files = folder(path.join(proc, "7"));
+  folder(path.join(files, "fd"));
+  writeFileSync(path.join(files, "cmdline"), "");
+  writeFileSync(path.join(files, "environ"), "");
+  const loaded = async () => {
+    writeFileSync(path.join(files, "cmdline"), `/usr/lib/ardia/ardia\0--data-dir\0${t.data}\0`);
+    writeFileSync(path.join(files, "environ"), "HOME=/home/me\0");
+  };
+  const launch = await linuxLaunchLine(7, loaded, proc);
+  expect(launch).not.toBe("exited");
+  expect(servesDataDir(launch as Launch, { root: t.data, isDefault: false })).toBe(true);
+  writeFileSync(path.join(files, "cmdline"), "");
+  expect(await linuxLaunchLine(7, async () => {}, proc)).toBe("exited");
+});
+
 test.skipIf(NOT_LINUX)("an Ardia that takes no lock in time is judged by its title", async () => {
   const browser = await retitledArdia(t.root, undefined, [`--data-dir=${t.data}`]);
   const judged = (root?: string) => startingAlone(browser.pid as number, root, async () => {});
@@ -509,7 +526,7 @@ test("asking again for Ardia's DevTools connection spends one time limit, not a 
     await new Promise((settle) => setTimeout(settle, 150));
     throw new ControlRefused("failed", "The DevTools token connection isn't running.");
   };
-  expect(await failing(onceDevToolsRun(refuse, 1, null))).toContain("isn't running");
+  expect(await failing(onceDevToolsRun(refuse, 2, null))).toContain("isn't running");
   expect(left.length).toBeGreaterThan(1);
   left.reduce((before, now) => {
     expect(before - now).toBeGreaterThan(0.2);

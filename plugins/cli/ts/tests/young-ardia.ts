@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, constants, copyFileSync, mkdirSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
 import { BUILT_LIBC } from "./libc-loaded.ts";
@@ -17,6 +17,7 @@ export async function retitledArdia(root: string, lock?: string, args: readonly 
   const script = `${hold} setTimeout(() => {}, 60000)`;
   const browser = spawn(ardiaBinary(root), ["-e", script, "--", ...args], { stdio: "ignore", env: {} });
   await once(browser, "spawn");
+  while (readFileSync(`/proc/${browser.pid}/cmdline`, "utf8") === "") await new Promise((settle) => setTimeout(settle, 1));
   return browser;
 }
 
