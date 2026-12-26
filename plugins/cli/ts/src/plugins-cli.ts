@@ -10,7 +10,7 @@ import { dumps, type JsonObject, type Value } from "./json.ts";
 import { listAt, openAt, renamePaths } from "./libc.ts";
 import { expandUser, join, purePath } from "./paths.ts";
 import { shown } from "./printable.ts";
-import { isPluginId, MANIFEST, manifestId, manifestProblems, manifestTitle, versionProblem } from "./plugin-rules.ts";
+import { isPluginId, MANIFEST, manifestId, manifestProblems, manifestTitle, runsOnOlderArdia, versionProblem } from "./plugin-rules.ts";
 import { strOf } from "./util/repr.ts";
 import { isDict, isList, isStr, truthy } from "./util/values.ts";
 import { CliError } from "./util/exceptions.ts";
@@ -86,9 +86,9 @@ function entries(folder: string): string[] {
   }
 }
 
-function whyNotLoaded(args: Args, name: string): string | undefined {
+function whyNotLoaded(folder: string): string | undefined {
   try {
-    return versionProblem(readManifest(join(pluginsFolder(args), name)));
+    return versionProblem(readManifest(folder));
   } catch (error) {
     return errorText(error);
   }
@@ -429,7 +429,9 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     io.complain(`ardia plugins install: ${errorText(osError(error))}`);
     return 1;
   }
-  const problems = manifestProblems(args, manifest, { allowOfficial: false });
+  const olderArdia = runsOnOlderArdia(manifest) && (await ask(args, "plugins", undefined, undefined, null)).ok;
+  const problemsOf = (found: JsonObject) => (olderArdia && runsOnOlderArdia(found) ? [] : manifestProblems(args, found, { allowOfficial: false }));
+  const problems = problemsOf(manifest);
   if (problems.length > 0) {
     for (const problem of problems) io.complain(`ardia plugins install: ${problem}`);
     return 1;
@@ -460,7 +462,7 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     }
     verifyCopy(staged);
     const copied = readManifest(staged);
-    const again = [...manifestProblems(args, copied, { allowOfficial: false }), ...(manifestId(copied) === name ? [] : [`its name changed to ${text(manifestId(copied) ?? null)} while it was copied`])];
+    const again = [...problemsOf(copied), ...(manifestId(copied) === name ? [] : [`its name changed to ${text(manifestId(copied) ?? null)} while it was copied`])];
     if (again.length > 0) throw new ConfigError(again.join("; "));
     if (force && present(target)) {
       const reply = await ask(args, "plugins.disable", new Map<string, Value>([["name", name]]), undefined, null);
@@ -594,7 +596,7 @@ async function cmdToggle(verb: string, args: Args, io: Io): Promise<number> {
     if (lacksMethod(reply.failure)) {
       const remote = reply.remote;
       if (!remote && !isInstalled(args, name)) return refuseUnknownMethod(verb, noPluginHere(args, name), io);
-      const reason = remote ? undefined : whyNotLoaded(args, name);
+      const reason = remote ? undefined : whyNotLoaded(join(pluginsFolder(args), name));
       if (reason !== undefined) return refuseUnknownMethod(verb, `Ardia doesn't load ${name}: ${reason}`, io);
       return refuseUnknownMethod(verb, `turn ${name} ${verb === "enable" ? "on" : "off"} in ${remote ? "that Ardia's" : "Ardia's"} Settings › Plugins; it doesn't take that from the ardia command`, io);
     }
@@ -664,7 +666,7 @@ function noteLegacy(args: Args, io: Io): void {
   } catch {
     return;
   }
-  const count = names.filter((name) => isPluginId(name) && isDir(join(older, name)) && !exists(join(here, name))).length;
+  const count = names.filter((name) => isPluginId(name) && isDir(join(older, name)) && !exists(join(here, name)) && whyNotLoaded(join(older, name)) === undefined).length;
   if (count === 0) return;
   io.complain(`ardia plugins list: Ardia doesn't read the ${count} ${count === 1 ? "plugin" : "plugins"} in ${older}. Install ${count === 1 ? "it" : "each"} again: ardia plugins install ${quoteShellWord(older)}/NAME`);
 }

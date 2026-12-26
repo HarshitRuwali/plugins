@@ -170,8 +170,9 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
 - `ardia hooks run|install|uninstall|list` runs the hooks in `hooks.json`, at login through a LaunchAgent on macOS
   or a systemd user service on Linux (see Linux below and `docs/automation.md`).
 - `ardia plugins list|install|check|remove|enable|disable|call|path` installs and manages plugins in the config
-  folder's `plugins/`. Ardia runs only manifest 3 plugins, so `check` and `install` refuse any other, and `list` marks an
-  installed one `not loaded by Ardia`. Current Ardia has no plugin methods on its control socket: `list` reads the
+  folder's `plugins/`. Ardia 0.2.51 and later run only manifest 3 plugins, so `check` and `install` refuse any other, and
+  `list` marks an installed one `not loaded by Ardia`. `install` still copies a manifest 1 or 2 plugin when the running
+  Ardia is an older one, which it tells by the `plugins` method and which checks the plugin itself. Current Ardia has no plugin methods on its control socket: `list` reads the
   folder, `enable` and `disable` point to Settings › Plugins and `call` says it can't (all exit 1), and `remove` deletes
   the plugin's folder. An older Ardia that has those methods still answers them.
 - `ardia feedback --title TITLE [--kind bug|slow|idea|other] [--attach FILE]… [--command CMD] [--data-dir DIR] TEXT|-`

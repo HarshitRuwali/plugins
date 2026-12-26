@@ -253,18 +253,20 @@ linuxTest("plugins left in the older folder are counted on stderr until they are
     const older = path.join(folder, "config", "plugins");
     const without = [await listed(false), await listed(true)];
     assert.deepEqual(without.map(({ said }) => said), ["", ""]);
-    for (const name of ["one", "two"]) put(path.join(older, name, "plugin.json"), { manifest: 1, name });
+    for (const name of ["one", "two"]) put(path.join(older, name, "plugin.json"), { manifest: 3, id: name });
+    put(path.join(older, "retired", "plugin.json"), { manifest: 1, name: "retired" });
+    fs.mkdirSync(path.join(older, "empty"));
     fs.writeFileSync(path.join(older, "notes.txt"), "");
     for (const [index, json] of [false, true].entries()) {
       const { code, out, said } = await listed(json);
       assert.deepEqual({ code, out }, { code: without[index]?.code, out: without[index]?.out });
       assert.equal(said, `ardia plugins list: Ardia doesn't read the 2 plugins in ${older}. Install each again: ardia plugins install ${older}/NAME\n`);
     }
-    put(path.join(folder, "plugins", "one", "plugin.json"), { manifest: 1, name: "one" });
+    put(path.join(folder, "plugins", "one", "plugin.json"), { manifest: 3, id: "one" });
     assert.match((await listed(false)).said, /the 1 plugin in .* Install it again/);
-    put(path.join(folder, "plugins", "two", "plugin.json"), { manifest: 1, name: "two" });
+    put(path.join(folder, "plugins", "two", "plugin.json"), { manifest: 3, id: "two" });
     assert.equal((await listed(false)).said, "");
-    assert.deepEqual(fs.readdirSync(older).sort(), ["notes.txt", "one", "two"]);
+    assert.deepEqual(fs.readdirSync(older).sort(), ["empty", "notes.txt", "one", "retired", "two"]);
   } finally {
     leave();
   }
