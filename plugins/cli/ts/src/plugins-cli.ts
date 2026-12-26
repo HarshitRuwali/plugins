@@ -129,6 +129,7 @@ function filesListing(args: Args, notLoaded: Map<Value, string>): JsonObject[] {
       const problems = version === undefined ? manifestProblems(args, manifest, { allowOfficial: false }) : [version];
       const id = manifestId(manifest);
       const field = manifest.get("manifest") === 3n ? "id" : "name";
+      if (id !== name && version === undefined) notLoaded.set(name, "not loaded by Ardia");
       if (id !== name) problems.push(`${field} is ${text(id ?? null)}, but its folder is ${name}`);
       const title = manifestTitle(manifest);
       out.push(
@@ -503,7 +504,7 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     throw error;
   }
   removeQuietly(staging);
-  const older = turnedOff || retiredManifest(args, manifest) !== undefined;
+  const older = turnedOff || (!replacing && retiredManifest(args, manifest) !== undefined);
   const state = older ? `It's off: turn it on in Ardia's Settings › Plugins, or with ardia plugins enable ${name}` : "Turn it on or off in Ardia's Settings › Plugins";
   io.say(`${replacing ? "Replaced" : "Installed"} ${name} in ${target}. ${state}.`);
   return 0;

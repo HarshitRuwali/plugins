@@ -10,6 +10,9 @@ const PLUGINS_COMMANDS_THEN =
   "  enable     ask Ardia to show a plugin's consent sheet\n" +
   "  disable    turn a plugin off\n" +
   "  call       call one of a plugin's tools and print its result as JSON\n";
+export const STARTS_OFF_NOW = "and a plugin new to it starts off: turning one on shows what it gets";
+const STARTS_OFF_THEN = "and every plugin starts off: turning one on shows what it gets";
+
 export function pluginsHelpAtCapture(text: string): string {
-  return text.replace(PLUGINS_COMMANDS_NOW, PLUGINS_COMMANDS_THEN);
+  return text.replace(PLUGINS_COMMANDS_NOW, PLUGINS_COMMANDS_THEN).replace(STARTS_OFF_NOW, STARTS_OFF_THEN);
 }

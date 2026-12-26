@@ -10,7 +10,7 @@ import { versionProblem } from "../src/plugin-rules.ts";
 import { runPlugins } from "../src/plugins-cli.ts";
 import { loadJson } from "../src/util/json-decode.ts";
 import { FakeArdia } from "./fake-ardia.ts";
-import { PLUGINS_COMMANDS_NOW } from "./plugins-help.ts";
+import { PLUGINS_COMMANDS_NOW, STARTS_OFF_NOW } from "./plugins-help.ts";
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-m3-"));
 const COMPACT = path.resolve(import.meta.dir, "..", "..", "..", "compact-command-bar");
@@ -148,6 +148,8 @@ describe("check and install", () => {
     expect(await run("install", { source })).toMatchObject({ code: 0, out: `Installed tool in ${target}. ${off}` });
     expect((await run("install", { source })).err).toContain("already installed");
     expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. ${off}`);
+    fake.errors.set("plugins.disable", { code: "failed", message: "It's busy." });
+    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. Turn it on or off in Ardia's Settings › Plugins.`);
     const broken = plugin(sources, "broken", { ...second("tool"), bogus: 1, official: true, contributes: 7 });
     expect((await run("install", { source: broken, force: true })).code).toBe(1);
     expect((await run("check", { target: broken })).out).toContain("bogus");
@@ -268,7 +270,7 @@ describe("list", () => {
       `old 1.0.0  ${NOT_LOADED}`,
       `  problem: ${ONLY_3} is manifest 2${LOOK}`,
       `tool 1.0.0  ${state}`,
-      `wrong 1.0.0  ${state}`,
+      "wrong 1.0.0  not loaded by Ardia",
       "  problem: id is other, but its folder is wrong",
     ].join("\n");
 
@@ -375,5 +377,7 @@ describe("enable, disable, call and remove", () => {
 });
 
 test("plugins --help says what current Ardia takes", () => {
-  expect(frontEnd(["plugins", "--help"], {}).result.stdout).toContain(PLUGINS_COMMANDS_NOW);
+  const { stdout } = frontEnd(["plugins", "--help"], {}).result;
+  expect(stdout).toContain(PLUGINS_COMMANDS_NOW);
+  expect(stdout).toContain(STARTS_OFF_NOW);
 });
