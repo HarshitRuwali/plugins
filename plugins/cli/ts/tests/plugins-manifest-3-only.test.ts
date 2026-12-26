@@ -116,6 +116,10 @@ describe("the manifest version", () => {
     try {
       expect(problemOf({ name: "a", settings: { limit: 5 } }, {})).toEndWith(`'{"values": {"limit": 5}}' --data-dir '/tmp/other profile'`);
       expect(problemOf({ name: "a", settings: { limit: 5 } })).toEndWith(` --data-dir ${data}`);
+      for (const [given, folder] of [["mine", "mine"], ["./~/mine", "~/mine"]] as const) {
+        const command = problemOf({ name: "a", settings: { limit: 5 } }, { data_dir: given }) as string;
+        expect(command.slice(command.indexOf("--data-dir ") + 11).replaceAll("'", "")).toBe(path.join(process.cwd(), folder));
+      }
     } finally {
       if (before === undefined) delete process.env["ARDIA_DATA_DIR"];
       else process.env["ARDIA_DATA_DIR"] = before;

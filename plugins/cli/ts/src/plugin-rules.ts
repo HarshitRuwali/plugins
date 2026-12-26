@@ -2,6 +2,7 @@ import type { Args } from "./cli-command.ts";
 import * as files from "./config-files.ts";
 import { dumps, type JsonObject, type Value } from "./json.ts";
 import { formatPath, validate } from "./schema-check.ts";
+import { currentDir, join } from "./paths.ts";
 import { type PluginReservations, officialFlagProblems, reservationsOf } from "./plugin-reservations.ts";
 import { v2Defaults, v2Problems } from "./plugin-v2.ts";
 import { isV3Id, v3Problems } from "./plugin-v3.ts";
@@ -306,7 +307,8 @@ function onlySettings(manifest: JsonObject, version: bigint): JsonObject | undef
 
 function settingsCommand(args: Args, settings: JsonObject): string | undefined {
   const given = args["data_dir"] as string | undefined;
-  const dataDir = files.explicitDataRoot(given);
+  const root = files.explicitDataRoot(given);
+  const dataDir = root === undefined ? undefined : join(currentDir(), root);
   const approved = stringsOf(dictOr(pluginSchema(files.places(given)).get("x-ardia-rules")).get("approvedSettings"));
   if (approved.some((key) => typeof key === "string" && settings.has(key))) return undefined;
   const params = dumps(new Map([["values", settings]]), "spaced", true);
