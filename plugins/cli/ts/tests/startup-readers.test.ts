@@ -369,7 +369,11 @@ test.skipIf(NOT_LINUX)("the probe waits the moment between a new title and the f
   const browser = await retitledArdia(t.root, lock);
   const pid = browser.pid as number;
   try {
-    expect(await startingAlone(pid, t.data, () => until(() => heldLocksOf(pid).length > 0))).toBe(true);
+    const takeLock = async () => {
+      writeFileSync(`${lock}.go`, "");
+      await until(() => heldLocksOf(pid).length > 0);
+    };
+    expect(await startingAlone(pid, t.data, takeLock)).toBe(true);
     expect(heldLocksOf(pid)).toEqual([lock]);
     expect(await startingAlone(pid, t.root, async () => {})).toBe(false);
   } finally {

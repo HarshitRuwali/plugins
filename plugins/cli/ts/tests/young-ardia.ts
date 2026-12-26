@@ -13,7 +13,7 @@ export function ardiaBinary(root: string): string {
 }
 
 export async function retitledArdia(root: string, lock?: string, args: readonly string[] = []): Promise<ChildProcess> {
-  const hold = lock === undefined ? "" : `const libc = { exports: {} }; process.dlopen(libc, ${JSON.stringify(BUILT_LIBC)}); libc.exports.lock(require("node:fs").openSync(${JSON.stringify(lock)}, "w"), true, false);`;
+  const hold = lock === undefined ? "" : `while (!require("node:fs").existsSync(${JSON.stringify(`${lock}.go`)})) Bun.sleepSync(10); const libc = { exports: {} }; process.dlopen(libc, ${JSON.stringify(BUILT_LIBC)}); libc.exports.lock(require("node:fs").openSync(${JSON.stringify(lock)}, "w"), true, false);`;
   const script = `${hold} setTimeout(() => {}, 60000)`;
   const browser = spawn(ardiaBinary(root), ["-e", script, "--", ...args], { stdio: "ignore", env: {} });
   await once(browser, "spawn");
