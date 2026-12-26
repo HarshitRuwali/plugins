@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { purePath, realpath, uid } from "./paths.ts";
@@ -93,11 +93,11 @@ export function exactLaunch(cmdline: string, environ: string): ExactLaunch {
 
 const DATA_DIR_LOCKS = new Set(["ardia-engine.lock", "ardia-profile.lock", "ardia.lock"]);
 
-export function linuxLaunch(cmdline: string, environ: string, openFiles: () => readonly string[]): ExactLaunch | undefined {
+export function linuxLaunch(cmdline: string, environ: string, heldLocks: () => readonly string[]): ExactLaunch | undefined {
   const launch = exactLaunch(cmdline, environ);
   const titleReplacedThem = launch.env.length === 0 || (launch.args.length === 1 && / --/u.test(launch.args[0] as string));
   if (!titleReplacedThem || childProcess(launch)) return launch;
-  const lockedDirs = openFiles().filter((file) => DATA_DIR_LOCKS.has(basename(file))).map((file) => dirname(file));
+  const lockedDirs = heldLocks().map((file) => dirname(file));
   return lockedDirs.length === 0 ? undefined : { ...launch, lockedDirs };
 }
 
@@ -149,14 +149,7 @@ export function seenFor(found: readonly ArdiaProcess[], target: DataTarget | und
 
 export type Ask = { readonly command: string; readonly args: readonly string[]; readonly timeout: number };
 
-type Asking<T> = Generator<Ask, T, string | null>;
-
-function answerNow({ command, args, timeout }: Ask): string | null {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-  return result.status === 0 ? result.stdout : null;
-}
-
-export function answerSoon({ command, args, timeout }: Ask, signal?: AbortSignal): Promise<string | null> {
+export function answerOf({ command, args, timeout }: Ask, signal?: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const abandon = () => {
@@ -167,6 +160,7 @@ export function answerSoon({ command, args, timeout }: Ask, signal?: AbortSignal
       signal?.removeEventListener("abort", abandon);
       resolve(error === null ? stdout : null);
     });
+    child.stdin?.end();
     signal?.addEventListener("abort", abandon, { once: true });
   });
 }
@@ -180,12 +174,13 @@ function sameFile(first: string, second: string): boolean {
   }
 }
 
-export function openFilesOf(pid: number, proc = "/proc"): string[] {
+export function heldLocksOf(pid: number, proc = "/proc"): string[] {
   const folder = `${proc}/${pid}/fd`;
   return readdirSync(folder).flatMap((fd) => {
     try {
       const file = readlinkSync(`${folder}/${fd}`);
-      return [!DATA_DIR_LOCKS.has(basename(file)) || sameFile(`${folder}/${fd}`, file) ? file : `(another mount namespace)${file}`];
+      if (!DATA_DIR_LOCKS.has(basename(file)) || !/^lock:/mu.test(readFileSync(`${proc}/${pid}/fdinfo/${fd}`, "utf8"))) return [];
+      return [sameFile(`${folder}/${fd}`, file) ? file : `(another mount namespace)${file}`];
     } catch {
       return [];
     }
@@ -193,25 +188,23 @@ export function openFilesOf(pid: number, proc = "/proc"): string[] {
 }
 
 const LOCK_TRIES = 10;
-const LOCK_PAUSE: Ask = { command: "/bin/sleep", args: ["0.05"], timeout: 500 };
+const LOCK_PAUSE_MS = 50;
 
-function* launchLine(ardia: ArdiaProcess, platform: NodeJS.Platform): Asking<Launch | null | "exited"> {
-  if (ardia.launch !== undefined) return ardia.launch;
-  if (platform !== "linux") return (yield { command: "/bin/ps", args: ["-E", "-ww", "-o", "command=", "-p", String(ardia.pid)], timeout: 500 })?.trim() ?? null;
+async function linuxLaunchLine(pid: number, pause: () => Promise<void>): Promise<Launch | null | "exited"> {
   for (let tries = 1; ; tries += 1) {
     let title: string;
     try {
-      const read = (part: string) => readFileSync(`/proc/${ardia.pid}/${part}`, "utf8");
+      const read = (part: string) => readFileSync(`/proc/${pid}/${part}`, "utf8");
       const cmdline = read("cmdline");
       if (cmdline === "") return "exited";
-      const launch = linuxLaunch(cmdline, read("environ"), () => openFilesOf(ardia.pid));
+      const launch = linuxLaunch(cmdline, read("environ"), () => heldLocksOf(pid));
       if (launch !== undefined) return launch;
       title = exactLaunch(cmdline, "").args.join(" ");
     } catch (error) {
       return ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "") ? "exited" : null;
     }
     if (tries === LOCK_TRIES) return title;
-    yield LOCK_PAUSE;
+    await pause();
   }
 }
 
@@ -219,24 +212,29 @@ const WINDOWS_PROCESSES = `Get-CimInstance Win32_Process -Filter "Name='Ardia.ex
 const WINDOWS_LISTING: Ask = { command: "C:\\Windows\\System32\\tasklist.exe", args: ["/FI", "IMAGENAME eq Ardia.exe", "/FO", "CSV", "/NH"], timeout: 500 };
 const WINDOWS_DETAILS: Ask = { command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROCESSES], timeout: 3000 };
 
-function* looking(target: DataTarget | undefined, youngerThan: number, platform: NodeJS.Platform): Asking<BrowserSeen> {
+async function look(target: DataTarget | undefined, youngerThan: number, platform: NodeJS.Platform, ask: (ask: Ask) => Promise<string | null>, pause: () => Promise<void>): Promise<BrowserSeen> {
   const windows = platform === "win32";
-  const listing = yield windows ? WINDOWS_LISTING : { command: "/bin/ps", args: ["-U", String(uid()), "-o", "pid=,stat=,etime=,comm="], timeout: 500 };
+  const listing = await ask(windows ? WINDOWS_LISTING : { command: "/bin/ps", args: ["-U", String(uid()), "-o", "pid=,stat=,etime=,comm="], timeout: 500 });
   if (listing === null) return { running: false };
   let sampled = performance.now();
   let found = ardiaProcesses(listing, platform);
   if (found.length === 0) return { running: false };
   if (windows) {
-    const detailed = yield WINDOWS_DETAILS;
+    const detailed = await ask(WINDOWS_DETAILS);
     sampled = performance.now();
     found = detailed === null ? [] : windowsProcesses(detailed);
     if (found.length === 0) return { running: true, uptime: null };
   }
+  const launchLine = async (ardia: ArdiaProcess) => {
+    if (ardia.launch !== undefined) return ardia.launch;
+    if (platform === "linux") return linuxLaunchLine(ardia.pid, pause);
+    return (await ask({ command: "/bin/ps", args: ["-E", "-ww", "-o", "command=", "-p", String(ardia.pid)], timeout: 500 }))?.trim() ?? null;
+  };
   const launches = new Map<number, Launch | null>();
   const alive: ArdiaProcess[] = [];
   for (const ardia of found) {
     if (ardia.uptime !== null && ardia.uptime < youngerThan) {
-      const launch = yield* launchLine(ardia, platform);
+      const launch = await launchLine(ardia);
       if (launch === "exited") continue;
       launches.set(ardia.pid, launch);
     }
@@ -246,29 +244,21 @@ function* looking(target: DataTarget | undefined, youngerThan: number, platform:
   return seen.running && seen.uptime !== null ? { running: true, uptime: seen.uptime + (performance.now() - sampled) / 1000 } : seen;
 }
 
-export function browserSeen(target?: DataTarget, youngerThan = Number.POSITIVE_INFINITY): BrowserSeen {
-  try {
-    const asking = looking(target, youngerThan, process.platform);
-    let step = asking.next();
-    while (!step.done) step = asking.next(answerNow(step.value));
-    return step.value;
-  } catch {
-    return { running: false };
-  }
-}
-
-export async function browserSeenSoon(
+export async function browserSeen(
   target?: DataTarget,
   youngerThan = Number.POSITIVE_INFINITY,
   signal?: AbortSignal,
   platform: NodeJS.Platform = process.platform,
-  answer: (ask: Ask, signal?: AbortSignal) => Promise<string | null> = answerSoon,
+  answer: (ask: Ask, signal?: AbortSignal) => Promise<string | null> = answerOf,
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, LOCK_PAUSE_MS)),
 ): Promise<BrowserSeen> {
+  const unlessCancelled = async <T>(work: Promise<T>) => {
+    const done = await work;
+    if (signal?.aborted) throw new Error("cancelled");
+    return done;
+  };
   try {
-    const asking = looking(target, youngerThan, platform);
-    let step = asking.next();
-    while (!step.done && !signal?.aborted) step = asking.next(await answer(step.value, signal));
-    return step.done ? step.value : { running: false };
+    return await look(target, youngerThan, platform, (ask) => unlessCancelled(answer(ask, signal)), () => unlessCancelled(pause()));
   } catch {
     return { running: false };
   }

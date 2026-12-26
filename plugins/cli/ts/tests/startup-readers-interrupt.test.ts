@@ -42,19 +42,25 @@ for (const command of ["history", "pinned", "scripts"]) {
     const t = scratch();
     const browser = await youngArdia(t.root, t.data);
     try {
-      const running = spawn(PROGRAM, command === "scripts" ? ["scripts", "uninstall", "none"] : [command], {
-        cwd: t.root,
-        env: { PATH: process.env.PATH, HOME: t.root, ARDIA_DATA_DIR: t.data, ARDIA_CLI_HOME: path.join(t.root, "cli"), ARDIA_TELEMETRY: "off", ARDIA_TEST_STARTUP_GRACE_S: "60" },
-        stdio: ["ignore", "ignore", "pipe"],
-      });
-      let stderr = "";
-      running.stderr.on("data", (chunk) => (stderr += chunk));
-      const exited = once(running, "exit");
-      await new Promise((settle) => setTimeout(settle, 1000));
-      expect(running.exitCode).toBeNull();
-      running.kill("SIGINT");
-      const [code, signal] = await exited;
-      expect([code, signal, stderr]).toEqual(command === "scripts" ? [null, "SIGINT", "KeyboardInterrupt\n"] : [130, null, `ardia ${command}: interrupted\n`]);
+      const interruptedAfter = async (ms: number) => {
+        const running = spawn(PROGRAM, command === "scripts" ? ["scripts", "uninstall", "none"] : [command], {
+          cwd: t.root,
+          env: { PATH: process.env.PATH, HOME: t.root, ARDIA_DATA_DIR: t.data, ARDIA_CLI_HOME: path.join(t.root, "cli"), ARDIA_TELEMETRY: "off", ARDIA_TEST_STARTUP_GRACE_S: "60" },
+          stdio: ["ignore", "ignore", "pipe"],
+        });
+        let stderr = "";
+        running.stderr.on("data", (chunk) => (stderr += chunk));
+        const closed = once(running, "close");
+        await new Promise((settle) => setTimeout(settle, ms));
+        expect(running.exitCode).toBeNull();
+        running.kill("SIGINT");
+        const [code, signal] = await closed;
+        return [code, signal, stderr];
+      };
+      let ending = await interruptedAfter(1000);
+      const beforeItsHandler = () => ending[1] === "SIGINT" && ending[2] === "";
+      for (const ms of [3000, 9000]) if (beforeItsHandler()) ending = await interruptedAfter(ms);
+      expect(ending).toEqual(command === "scripts" ? [null, "SIGINT", "KeyboardInterrupt\n"] : [130, null, `ardia ${command}: interrupted\n`]);
     } finally {
       browser.kill();
       t.done();

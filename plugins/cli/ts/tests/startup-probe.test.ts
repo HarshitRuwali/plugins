@@ -11,7 +11,7 @@ const youngArdia = (): BrowserSeen => {
 const real = await import("../src/browser-process.ts");
 mock.module("../src/browser-process.ts", () => ({ ...real, browserSeen: youngArdia }));
 
-const { ControlFailure, STILL_STARTING, withSession } = await import("../src/control.ts");
+const { ControlFailure, withSession } = await import("../src/control.ts");
 const { ControlMissing, resolve } = await import("../src/browse/endpoint.ts");
 const { STARTUP_GRACE } = await import("../src/startup.ts");
 
@@ -41,7 +41,6 @@ test("the socket startup wait probes Ardia's processes once, however many times 
     const reported = (failure as InstanceType<typeof ControlFailure>).failure;
     const message = reported.kind === "unreachable" ? reported.message : reported.kind;
     expect(message).toContain("Enable Settings › Plugins › Command Line");
-    expect(message).not.toContain(STILL_STARTING);
   } finally {
     t.done();
   }

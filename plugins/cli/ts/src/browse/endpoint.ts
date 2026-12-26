@@ -16,7 +16,7 @@ import { isSpace, strip } from "../util/space.ts";
 import { codePoints } from "../util/codepoints.ts";
 import { reprText } from "../util/repr.ts";
 import { decimalValue } from "../util/unicode.ts";
-import { scopedSeen, type SeenProbe, type StartupWatch, SYSTEM_WATCH, UNSEEN, whileStarting } from "../startup.ts";
+import { type SeenProbe, type StartupWatch, SYSTEM_WATCH, UNSEEN, whileStarting } from "../startup.ts";
 
 export { CONTROL_FILE, controlFilePath };
 const BROWSER_PATH = /^\/devtools\/browser\/[0-9A-Za-z-]{1,128}\n?$/;
@@ -249,7 +249,7 @@ export type ControlRecord = {
   readonly served?: string;
 };
 
-export function readControlFile(file: string, signal: (pid: number, sig: 0) => unknown = (target, sig) => process.kill(target, sig), probeSocket = true, named?: string, seen: SeenProbe = scopedSeen(dataTarget(named))): ControlRecord {
+export function readControlFile(file: string, signal: (pid: number, sig: 0) => unknown = (target, sig) => process.kill(target, sig), probeSocket = true, named?: string, seen: SeenProbe = UNSEEN): ControlRecord {
   const label = file.slice(file.lastIndexOf("/") + 1);
   let fd: number;
   try {
@@ -325,7 +325,6 @@ export function fromControlFile(file: string, signal: (pid: number, sig: 0) => u
 
 export const DEVTOOLS_ENDPOINT_METHOD = "control.devtoolsEndpoint";
 export const DEVTOOLS_ENDPOINT_TIMEOUT = 70;
-const DEVTOOLS_NOT_UP = "The DevTools token connection isn't running.";
 
 export type EndpointCall = (socketFile: string, signal: AbortSignal | null, servedBy: number) => Promise<unknown>;
 
@@ -354,7 +353,7 @@ export async function fromControl(
   call: EndpointCall = askSocket,
   pids?: (pid: number, sig: 0) => unknown,
   named?: string,
-  seen: SeenProbe = scopedSeen(dataTarget(named)),
+  seen: SeenProbe = UNSEEN,
 ): Promise<Endpoint> {
   let record = readControlFile(file, pids, true, named, seen);
   const candidates = record.served === undefined ? announcePaths(file, LINUX, named) : ([record.served] as const);
@@ -396,7 +395,7 @@ export async function fromControl(
     if (error instanceof NotConnected && absent.size === candidates.length) {
       throw new ControlMissing(`${missingControl(SOCKET_FILE, seen())} (${redact(error.message)})`);
     }
-    if ((passedOver(error) && absent.size + unaccepted > 0) || error.message === DEVTOOLS_NOT_UP) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
+    if (passedOver(error) && absent.size + unaccepted > 0) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
     if (error.code === "refused") throw new EndpointError(`Ardia didn't let this program control it (${redact(error.message)})`);
     throw new EndpointError(`${NOT_REACHABLE} (${redact(error.message)})`);
   }
@@ -458,7 +457,7 @@ export async function resolveInstance(config: EndpointConfig, signal: AbortSigna
     return (await resolve(config, signal)).instance;
   }
   const named = namedDataRoot(setting(config.data_dir) ?? undefined);
-  const record = readControlFile(controlFilePath(named ?? installedDataDir(), LINUX, named !== undefined), undefined, false, named, UNSEEN);
+  const record = readControlFile(controlFilePath(named ?? installedDataDir(), LINUX, named !== undefined), undefined, false, named);
   return `${record.pid}:${record.generation ?? 0n}:${record.browser}`;
 }
 

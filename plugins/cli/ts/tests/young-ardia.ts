@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, constants, copyFileSync, mkdirSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
+import { BUILT_LIBC } from "./libc-loaded.ts";
 
 export function ardiaBinary(root: string): string {
   const binary = process.platform === "darwin" ? path.join(root, "Ardia.app", "Contents", "MacOS", "Ardia") : path.join(root, "lib", "ardia", "ardia");
@@ -11,9 +12,9 @@ export function ardiaBinary(root: string): string {
   return binary;
 }
 
-export async function retitledArdia(root: string, lock: string | null, lockAfterMs: number, args: readonly string[] = []): Promise<ChildProcess> {
-  const act = lock === null ? "process.exit(0)" : `require("node:fs").openSync(${JSON.stringify(lock)}, "w")`;
-  const script = `setTimeout(() => ${act}, ${lockAfterMs}); setTimeout(() => {}, 60000)`;
+export async function retitledArdia(root: string, lock?: string, args: readonly string[] = []): Promise<ChildProcess> {
+  const hold = lock === undefined ? "" : `const libc = { exports: {} }; process.dlopen(libc, ${JSON.stringify(BUILT_LIBC)}); libc.exports.lock(require("node:fs").openSync(${JSON.stringify(lock)}, "w"), true, false);`;
+  const script = `${hold} setTimeout(() => {}, 60000)`;
   const browser = spawn(ardiaBinary(root), ["-e", script, "--", ...args], { stdio: "ignore", env: {} });
   await once(browser, "spawn");
   return browser;

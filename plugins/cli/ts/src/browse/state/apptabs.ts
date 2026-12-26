@@ -21,6 +21,9 @@ const POOL_IDLE_MS = 500;
 const MAX_INFLIGHT = 4;
 const FULL_RETRY_MS = 100;
 const FULL_WAIT_MS = 2000;
+const DEVTOOLS_NOT_UP = "The DevTools token connection isn't running.";
+const DEVTOOLS_RETRY_MS = 100;
+const DEVTOOLS_WAIT_MS = 2000;
 const SOCKET_FULL = "Too many programs are connected to Ardia; close one, such as another agent's browse session, and try again";
 const SAYS_FULL = /^Too many programs/u;
 const POOL_CONNS = 2;
@@ -417,6 +420,19 @@ export function releaseControlGrant(file: string, caller: Caller | null, method:
   conn.destroy();
 }
 
+async function onceDevToolsRun<T>(ask: () => Promise<T>, signal: AbortSignal | null): Promise<T> {
+  let giveUp: number | undefined;
+  for (;;) {
+    try {
+      return await ask();
+    } catch (error) {
+      giveUp ??= performance.now() + DEVTOOLS_WAIT_MS;
+      if (!(error instanceof ControlRefused) || error.message !== DEVTOOLS_NOT_UP || performance.now() >= giveUp) throw error;
+    }
+    await sleep(DEVTOOLS_RETRY_MS / 1000, signal);
+  }
+}
+
 export async function controlGrant(
   file: string,
   caller: Caller | null,
@@ -446,7 +462,7 @@ export async function controlGrant(
   );
   let result: unknown;
   try {
-    result = await conn.request(method, params, timeout, signal, conn.tryReserve());
+    result = await onceDevToolsRun(() => conn.request(method, params, timeout, signal, conn.tryReserve()), signal);
   } catch (error) {
     conn.destroy();
     throw error;

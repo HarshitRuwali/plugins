@@ -4,10 +4,10 @@ import { once } from "node:events";
 import path from "node:path";
 import "./libc-loaded.ts";
 import { browserProcesses, elapsedSeconds, exactLaunch, seenFor, servesDataDir, windowsProcesses } from "../src/browser-process.ts";
-import { checkSocket, ControlFailure, controlMissing, missingControl, NOT_REACHABLE, STILL_STARTING, withSession } from "../src/control.ts";
+import { ControlFailure, missingControl, NOT_REACHABLE, socketState, withSession } from "../src/control.ts";
 import { ControlMissing, resolve } from "../src/browse/endpoint.ts";
 import { Cancelled } from "../src/browse/cdp/cancel.ts";
-import { type StartupWatch, STARTUP_GRACE, starting, whileStarting } from "../src/startup.ts";
+import { type StartupWatch, STARTUP_GRACE, whileStarting } from "../src/startup.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { PROGRAM, scratch } from "./m3/daemon-helpers.ts";
 import { youngArdia } from "./young-ardia.ts";
@@ -33,6 +33,8 @@ function virtual(uptime: number | null, running = true, onSleep: (count: number)
 function missingFailure(): ControlFailure {
   return new ControlFailure({ kind: "unreachable", message: "gone", sent: false, missing: true });
 }
+
+const controlMissing = (error: unknown) => socketState(error) === "missing";
 
 test("ps elapsed times parse in every form ps prints", () => {
   expect(elapsedSeconds("00:01")).toBe(1);
@@ -83,15 +85,11 @@ test("only a young Ardia that opens the command's data dir counts as starting", 
   expect(seenFor(elsewhereYoung, undefined, STARTUP_GRACE, launchOf)).toEqual({ running: true, uptime: 2 });
 });
 
-test("a missing control connection says Ardia is starting only while it is young", () => {
+test("a missing control connection names the setting only when Ardia runs", () => {
   expect(missingControl("ArdiaControl.json", { running: false })).toBe(NOT_REACHABLE);
-  expect(missingControl("ArdiaControl.json", { running: true, uptime: 1 })).toBe(STILL_STARTING);
   const settled = missingControl("ArdiaControl.json", { running: true, uptime: STARTUP_GRACE });
   expect(settled).toContain("Enable Settings › Plugins › Command Line");
-  expect(settled).not.toContain("starting");
   expect(missingControl("ArdiaControl.json", { running: true, uptime: null })).toContain("If Ardia started in the last few seconds, run the command again first.");
-  expect(starting({ running: true, uptime: STARTUP_GRACE - 1 })).toBe(true);
-  expect(starting({ running: true, uptime: null })).toBe(false);
 });
 
 test("a data dir named with trailing or doubled separators still matches the command's normalized one", () => {
@@ -277,23 +275,3 @@ for (const [label, named] of [["another data dir", "elsewhere"], ["the default d
     }
   }, 30000);
 }
-
-test.skipIf(process.platform !== "darwin" && process.platform !== "linux")("a young Ardia on another data dir never makes a missing socket read as still starting", async () => {
-  const other = scratch();
-  const t = scratch();
-  const browser = await youngArdia(other.root, path.join(other.root, "elsewhere"));
-  try {
-    let message = "";
-    try {
-      checkSocket(path.join(t.data, "ArdiaControl.sock"));
-    } catch (error) {
-      message = error instanceof ControlFailure && error.failure.kind === "unreachable" ? error.failure.message : String(error);
-    }
-    expect(message).toContain("ArdiaControl.sock");
-    expect(message).not.toContain(STILL_STARTING);
-  } finally {
-    browser.kill();
-    other.done();
-    t.done();
-  }
-});

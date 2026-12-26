@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { type BrowserSeen, browserSeen, type DataTarget, realDir } from "./browser-process.ts";
-import { firstOpening, scopedSeen, type SeenProbe, type SocketState, type StartupWatch, starting, SYSTEM_WATCH } from "./startup.ts";
+import { type BrowserSeen, type DataTarget, realDir } from "./browser-process.ts";
+import { firstOpening, type SeenProbe, type SocketState, type StartupWatch, SYSTEM_WATCH, UNSEEN } from "./startup.ts";
 import { peerUid } from "./libc.ts";
 import { Connection, type EventLine, Stop } from "./connection.ts";
 import { dumps, field, object, same, type Value } from "./json.ts";
@@ -104,18 +104,11 @@ export function socketFile(dataDir: string | undefined): string {
   return socketFiles(dataDir)[0];
 }
 
-export const STILL_STARTING = "Ardia is still starting and hasn't opened its control connection yet; run the command again in a few seconds.";
-
-export function missingControl(name: string, seen: BrowserSeen = browserSeen()): string {
+export function missingControl(name: string, seen: BrowserSeen): string {
   if (!seen.running) return NOT_REACHABLE;
-  if (starting(seen)) return STILL_STARTING;
   const missing = name === SOCKET_FILE ? "no control socket was found" : `${name} is missing`;
   const settings = `Ardia is running, but ${missing} for this data directory. Enable Settings › Plugins › Command Line. On Ardia 0.2.50, also check Settings › Advanced › Let programs control Ardia. Check the data directory and its permissions if both are enabled.`;
   return seen.uptime === null ? `${settings} If Ardia started in the last few seconds, run the command again first.` : settings;
-}
-
-export function controlMissing(error: unknown): boolean {
-  return error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.missing === true;
 }
 
 export function socketState(error: unknown): SocketState {
@@ -168,7 +161,7 @@ export function socketTarget(path: string): DataTarget {
   return dataTarget(path.slice(0, path.lastIndexOf("/")) || "/");
 }
 
-export function checkSocket(path: string, candidates: readonly string[] = [path], seen: SeenProbe = scopedSeen(socketTarget(path))): void {
+export function checkSocket(path: string, candidates: readonly string[] = [path], seen: SeenProbe = UNSEEN): void {
   const size = Buffer.byteLength(path);
   const limit = LINUX ? LINUX_SUN_PATH_MAX : SUN_PATH_MAX;
   if (size > limit) {
