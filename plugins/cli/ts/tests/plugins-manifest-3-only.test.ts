@@ -157,6 +157,18 @@ describe("check and install", () => {
     expect(JSON.parse(fs.readFileSync(path.join(target, "plugin.json"), "utf8"))).toEqual(second("tool"));
   });
 
+  test("a manifest that changes after its check is checked again before it's installed", async () => {
+    const source = plugin(sources, "tool", second("tool"));
+    (await start({})).replies.set("plugins", () => {
+      plugin(sources, "tool", { ...second("tool"), bogus: 1 });
+      return [];
+    });
+    const ran = await run("install", { source });
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("bogus");
+    expect(fs.readdirSync(plugins)).toEqual([]);
+  });
+
   test("check asks Ardia once for many old plugins and never for a manifest 3 one", async () => {
     for (const name of ["one", "two"]) plugin(plugins, name, second(name));
     plugin(plugins, "tool", current("tool"));
@@ -307,6 +319,9 @@ describe("enable, disable, call and remove", () => {
     await startCurrent();
     expect(await run("remove", { name: "cli" })).toMatchObject({ code: 1, out: "", err: "ardia plugins remove: remove cli in Ardia's Settings › Plugins" });
     expect(fs.existsSync(path.join(plugins, "cli"))).toBe(true);
+    await ardia?.stop();
+    ardia = undefined;
+    expect(await run("remove", { name: "cli" })).toMatchObject({ code: 0, out: "Removed cli." });
   });
 
   test("a plugin Ardia doesn't load can't be turned on, but can be removed while it runs", async () => {
