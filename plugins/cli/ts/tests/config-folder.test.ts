@@ -253,7 +253,8 @@ linuxTest("plugins left in the older folder are counted on stderr until they are
     const older = path.join(folder, "config", "plugins");
     const without = [await listed(false), await listed(true)];
     assert.deepEqual(without.map(({ said }) => said), ["", ""]);
-    for (const name of ["one", "two"]) put(path.join(older, name, "plugin.json"), { manifest: 3, id: name });
+    for (const name of ["one", "two"]) put(path.join(older, name, "plugin.json"), { manifest: 3, id: name, name, main: "main.js" });
+    put(path.join(older, "broken", "plugin.json"), { manifest: 3, id: "broken" });
     put(path.join(older, "retired", "plugin.json"), { manifest: 1, name: "retired" });
     fs.mkdirSync(path.join(older, "empty"));
     fs.writeFileSync(path.join(older, "notes.txt"), "");
@@ -266,7 +267,7 @@ linuxTest("plugins left in the older folder are counted on stderr until they are
     assert.match((await listed(false)).said, /the 1 plugin in .* Install it again/);
     put(path.join(folder, "plugins", "two", "plugin.json"), { manifest: 3, id: "two" });
     assert.equal((await listed(false)).said, "");
-    assert.deepEqual(fs.readdirSync(older).sort(), ["empty", "notes.txt", "one", "retired", "two"]);
+    assert.deepEqual(fs.readdirSync(older).sort(), ["broken", "empty", "notes.txt", "one", "retired", "two"]);
   } finally {
     leave();
   }

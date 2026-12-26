@@ -286,7 +286,9 @@ describe("Remote Control E2E encrypted RPC over WebSocket relay", () => {
       mkdirSync(source);
       writeFileSync(path.join(source, "plugin.json"), JSON.stringify({ manifest: 3, id: "tool", name: "Tool", main: "main.js" }));
       expect(await whileStoreChanges(noHosts, "install", { source, force: true })).toBe(0);
-      expect(switched.at(-1)).toContain("shows if it's on");
+      expect(switched.at(-1)).toContain("Turn it on or off in");
+      writeFileSync(path.join(dir, "old.json"), JSON.stringify({ manifest: 2, name: "old", title: "Old", main: "index.js" }));
+      expect(await whileStoreChanges(noHosts, "install", { source: path.join(dir, "old.json"), force: false })).toBe(1);
       expect(await whileStoreChanges(noHosts, "remove", { name: "tool" })).toBe(0);
       expect(existsSync(local)).toBe(false);
       expect(seenMethods.slice(asked)).toEqual([]);

@@ -63,8 +63,8 @@ Add `plugins/<name>/plugin.json`, with `name` made of lowercase letters, digits 
 }
 ```
 
-- `install.sh` writes these settings; nothing runs in Ardia. `ardia plugins install` refuses such a file, because Ardia only
-  runs manifest 3 plugins.
+- `install.sh` writes these settings; nothing runs in Ardia. `ardia plugins install` refuses such a file, because Ardia
+  0.2.51 and later only run manifest 3 plugins.
 - `settings` are written with `ardia config set`, so only settings that `config.json` accepts work. `ardia config list` shows
   them all.
 - `reset` is what `--remove` writes back.

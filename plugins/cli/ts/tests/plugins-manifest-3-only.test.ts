@@ -6,7 +6,7 @@ import path from "node:path";
 import { frontEnd } from "../src/argparse-cli.ts";
 import type { Args, Io } from "../src/cli-command.ts";
 import type { JsonObject } from "../src/json.ts";
-import { manifestProblems } from "../src/plugin-rules.ts";
+import { versionProblem } from "../src/plugin-rules.ts";
 import { runPlugins } from "../src/plugins-cli.ts";
 import { loadJson } from "../src/util/json-decode.ts";
 import { FakeArdia } from "./fake-ardia.ts";
@@ -17,9 +17,10 @@ const COMPACT = path.resolve(import.meta.dir, "..", "..", "..", "compact-command
 const UNKNOWN = "installed (Ardia isn't reachable, so on or off is unknown)";
 const ONLY_3 = "Ardia 0.2.51 and later only run manifest 3 plugins, and this one";
 const LOOK = ". Look for a manifest 3 version of it.";
-const setting = (params: string) => `. It only changes settings, which this sets without a plugin: ardia call settings.set --params '${params}'`;
-const LIMIT_5 = setting('{"values": {"commandBarStart": {"openTabs": {"limit": 5}}}}');
-const COMPACT_SETS = setting('{"values": {"commandBarStart": {"openTabs": {"hidePinned": true, "hideTopApps": true, "limit": 5}}}}');
+const NOT_LOADED = "not loaded by Ardia 0.2.51 and later";
+const setting = (params: string, where = data) => `. It only changes settings; to set them without a plugin: ardia call settings.set --params '${params}' --data-dir ${where}`;
+const LIMIT_5 = () => setting('{"values": {"commandBarStart": {"openTabs": {"limit": 5}}}}');
+const COMPACT_SETS = () => setting('{"values": {"commandBarStart": {"openTabs": {"hidePinned": true, "hideTopApps": true, "limit": 5}}}}');
 
 let data: string;
 let plugins: string;
@@ -76,47 +77,55 @@ async function start(errors: Record<string, { code: string; message: string }>):
 const METHODS = ["plugins", "plugins.enable", "plugins.disable", "plugins.remove", "plugins.call"];
 const startCurrent = () => start(Object.fromEntries(METHODS.map((method) => [method, { code: "unknown_method", message: `There's no method ${method}.` }])));
 
-const problemsOf = (manifest: unknown) => manifestProblems({ data_dir: data }, loadJson(typeof manifest === "string" ? manifest : JSON.stringify(manifest)) as JsonObject);
+const problemOf = (manifest: unknown, args: Args = { data_dir: data }) => versionProblem(args, loadJson(typeof manifest === "string" ? manifest : JSON.stringify(manifest)) as JsonObject);
 
 describe("the manifest version", () => {
   const whole = "manifest must be a whole number, the manifest's version";
   const settings = { commandBarStart: { openTabs: { limit: 5 } } };
-  const cases: [string, unknown, string[]][] = [
-    ["no manifest field", { name: "a", main: "index.js" }, [`${ONLY_3} has no manifest version${LOOK}`]],
-    ["0", { manifest: 0, name: "a", main: "index.js" }, [`${ONLY_3} is manifest 0${LOOK}`]],
-    ["1", { manifest: 1, name: "a", process: {} }, [`${ONLY_3} is manifest 1${LOOK}`]],
-    ["2", second("a"), [`${ONLY_3} is manifest 2${LOOK}`]],
-    ["3", current("a"), []],
-    ["4", { ...current("a"), manifest: 4 }, ["manifest 4 needs a newer Ardia (this one reads up to 3)"]],
-    ["text", { ...current("a"), manifest: "3" }, [whole]],
-    ["null", { ...current("a"), manifest: null }, [whole]],
-    ["true", { ...current("a"), manifest: true }, [whole]],
-    ["negative", { ...current("a"), manifest: -1 }, [whole]],
-    ["a decimal", '{"manifest": 3.0, "id": "a", "name": "A", "main": "main.js"}', [whole]],
-    ["settings with no version", { name: "a", title: "A", settings, reset: {}, requires: "0.2.46" }, [`${ONLY_3} has no manifest version${LIMIT_5}`]],
-    ["settings in 1", { manifest: 1, name: "a", settings: { defaults: settings } }, [`${ONLY_3} is manifest 1${LIMIT_5}`]],
-    ["settings in 2", { manifest: 2, name: "a", contributes: { settings: { defaults: settings } } }, [`${ONLY_3} is manifest 2${LIMIT_5}`]],
-    ["settings and rows in 1", { manifest: 1, name: "a", settings: { defaults: settings, rows: [] } }, [`${ONLY_3} is manifest 1${LOOK}`]],
-    ["settings and code", { name: "a", settings, process: { run: ["x"] } }, [`${ONLY_3} has no manifest version${LOOK}`]],
-    ["empty settings", { name: "a", settings: {} }, [`${ONLY_3} has no manifest version${LOOK}`]],
-    ["settings that aren't an object", { name: "a", settings: [1] }, [`${ONLY_3} has no manifest version${LOOK}`]],
+  const cases: [string, unknown, string | undefined][] = [
+    ["no manifest field", { name: "a", main: "index.js" }, `${ONLY_3} has no manifest version${LOOK}`],
+    ["0", { manifest: 0, name: "a", main: "index.js" }, `${ONLY_3} is manifest 0${LOOK}`],
+    ["1", { manifest: 1, name: "a", process: {} }, `${ONLY_3} is manifest 1${LOOK}`],
+    ["2", second("a"), `${ONLY_3} is manifest 2${LOOK}`],
+    ["3", current("a"), undefined],
+    ["4", { ...current("a"), manifest: 4 }, "manifest 4 needs a newer Ardia (this one reads up to 3)"],
+    ["text", { ...current("a"), manifest: "3" }, whole],
+    ["null", { ...current("a"), manifest: null }, whole],
+    ["true", { ...current("a"), manifest: true }, whole],
+    ["negative", { ...current("a"), manifest: -1 }, whole],
+    ["a decimal", '{"manifest": 3.0, "id": "a", "name": "A", "main": "main.js"}', whole],
+    ["settings and rows in 1", { manifest: 1, name: "a", settings: { defaults: settings, rows: [] } }, `${ONLY_3} is manifest 1${LOOK}`],
+    ["settings and code", { name: "a", settings, process: { run: ["x"] } }, `${ONLY_3} has no manifest version${LOOK}`],
+    ["empty settings", { name: "a", settings: {} }, `${ONLY_3} has no manifest version${LOOK}`],
+    ["settings that aren't an object", { name: "a", settings: [1] }, `${ONLY_3} has no manifest version${LOOK}`],
+    ["a setting that needs its own approval", { name: "a", settings: { launchActions: [] } }, `${ONLY_3} has no manifest version${LOOK}`],
   ];
-  for (const [label, manifest, problems] of cases) test(label, () => expect(problemsOf(manifest)).toEqual(problems));
+  for (const [label, manifest, problem] of cases) test(label, () => expect(problemOf(manifest)).toBe(problem));
+
+  test("a plugin that only changes settings gets the command that sets them", () => {
+    expect(problemOf({ name: "a", title: "A", settings, reset: {}, requires: "0.2.46" })).toBe(`${ONLY_3} has no manifest version${LIMIT_5()}`);
+    expect(problemOf({ manifest: 1, name: "a", settings: { defaults: settings } })).toBe(`${ONLY_3} is manifest 1${LIMIT_5()}`);
+    expect(problemOf({ manifest: 2, name: "a", contributes: { settings: { defaults: settings } } })).toBe(`${ONLY_3} is manifest 2${LIMIT_5()}`);
+    expect(problemOf({ name: "a", settings: { limit: 5 } }, {})).toEndWith(`ardia call settings.set --params '{"values": {"limit": 5}}'`);
+    expect(problemOf({ name: "a", settings: { limit: 5 } }, { data_dir: "/tmp/my data" })).toEndWith(`'{"values": {"limit": 5}}' --data-dir '/tmp/my data'`);
+  });
+
+  test("the settings command keeps quotes, hides nothing and isn't printed when huge", () => {
+    expect(problemOf({ name: "a", settings: { note: "it's \u202e\u001b[31m" } })).toContain(`--params '{"values": {"note": "it'"'"'s \\u202e\\u001b[31m"}}' --data-dir`);
+    expect(problemOf({ name: "a", settings: { note: "x".repeat(5000) } })).toBe(`${ONLY_3} has no manifest version${setting('{"values": {…}}')}`);
+  });
 
   test("a schema an older Ardia wrote doesn't bring manifest 2 back", () => {
     fs.mkdirSync(path.join(data, "config-schema"));
     fs.writeFileSync(path.join(data, "config-schema", "plugin.schema.json"), JSON.stringify({ properties: { manifest: { maximum: 2 } } }));
-    expect(problemsOf(second("a"))).toEqual([`${ONLY_3} is manifest 2${LOOK}`]);
-  });
-
-  test("a manifest 3 theme passes", () => {
-    expect(problemsOf({ manifest: 3, id: "dusk", name: "Dusk", capabilities: { uiOverrides: true }, contributes: { themes: [{ id: "dusk", name: "Dusk", path: "themes/dusk.json" }] } })).toEqual([]);
+    expect(problemOf(second("a"))).toBe(`${ONLY_3} is manifest 2${LOOK}`);
+    expect(problemOf(current("a"))).toBeUndefined();
   });
 });
 
 describe("check and install", () => {
   test("refuse this repo's settings-only plugin and copy nothing", async () => {
-    const problem = `${ONLY_3} has no manifest version${COMPACT_SETS}`;
+    const problem = `${ONLY_3} has no manifest version${COMPACT_SETS()}`;
     for (const source of [COMPACT, path.join(COMPACT, "plugin.json")]) {
       const checked = await run("check", { target: source });
       expect(checked).toMatchObject({ code: 1, out: `${source}: \n  ${problem}` });
@@ -128,25 +137,36 @@ describe("check and install", () => {
     expect(fs.existsSync(plugins)).toBe(false);
   });
 
-  test("the settings command keeps quotes and hides nothing, and a huge one isn't printed", () => {
-    expect(problemsOf({ name: "a", settings: { note: "it's \u202e\u001b[31m" } })).toEqual([
-      `${ONLY_3} has no manifest version. It only changes settings, which this sets without a plugin: ardia call settings.set --params '{"values": {"note": "it'"'"'s \\u202e\\u001b[31m"}}'`,
-    ]);
-    expect(problemsOf({ name: "a", settings: { note: "x".repeat(5000) } })).toEqual([`${ONLY_3} has no manifest version${setting('{"values": {…}}')}`]);
+  test("an older Ardia that still runs manifest 1 and 2 gets them, checked as before", async () => {
+    const fake = await start({});
+    fake.replies.set("plugins", () => []);
+    const source = plugin(sources, "tool", second("tool"));
+    const target = path.join(plugins, "tool");
+    const off = "It's off: turn it on in Ardia's Settings › Plugins, or with ardia plugins enable tool.";
+    expect(await run("check", { target: source })).toMatchObject({ code: 0, out: `${source}: ok` });
+    expect(fake.requests.filter(({ method }) => method === "plugins")).toHaveLength(1);
+    expect(await run("install", { source })).toMatchObject({ code: 0, out: `Installed tool in ${target}. ${off}` });
+    expect((await run("install", { source })).err).toContain("already installed");
+    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. ${off}`);
+    const broken = plugin(sources, "broken", { ...second("tool"), bogus: 1, official: true, contributes: 7 });
+    expect((await run("install", { source: broken, force: true })).code).toBe(1);
+    expect((await run("check", { target: broken })).out).toContain("bogus");
+    for (const name of ["../../escape", "", 7]) expect((await run("install", { source: plugin(sources, "bad", { ...second("x"), name }) })).code).toBe(1);
+    expect((await run("install", { source: plugin(sources, "later", { ...current("later"), manifest: 4 }) })).code).toBe(1);
+    expect(fs.readdirSync(plugins)).toEqual(["tool"]);
+    expect(JSON.parse(fs.readFileSync(path.join(target, "plugin.json"), "utf8"))).toEqual(second("tool"));
   });
 
-  test("an older Ardia that still runs manifest 1 and 2 gets them installed, by a valid name only", async () => {
-    (await start({})).replies.set("plugins", () => []);
-    expect((await run("install", { source: plugin(sources, "tool", second("tool")) })).code).toBe(0);
-    expect((await run("install", { source: plugin(sources, "tool", second("tool")) })).err).toContain("already installed");
-    expect((await run("install", { source: plugin(sources, "tool", second("tool")), force: true })).code).toBe(0);
-    expect((await run("install", { source: COMPACT })).code).toBe(0);
-    for (const name of ["../../escape", "up\n", "", 7]) {
-      expect((await run("install", { source: plugin(sources, "bad", { ...second("x"), name }) })).code).toBe(1);
-    }
-    expect((await run("install", { source: plugin(sources, "later", { ...current("later"), manifest: 4 }) })).code).toBe(1);
-    expect(fs.readdirSync(plugins).sort()).toEqual(["compact-command-bar", "tool"]);
-    expect(fs.existsSync(path.join(data, "escape"))).toBe(false);
+  test("check asks Ardia once for many old plugins and never for a manifest 3 one", async () => {
+    for (const name of ["one", "two"]) plugin(plugins, name, second(name));
+    plugin(plugins, "tool", current("tool"));
+    const fake = await startCurrent();
+    const asked = () => fake.requests.filter(({ method }) => method === "plugins").length;
+    expect((await run("check", { target: "tool" })).code).toBe(0);
+    expect(asked()).toBe(0);
+    const refused = (name: string) => `${path.join(plugins, name)}: \n  ${ONLY_3} is manifest 2${LOOK}`;
+    expect((await run("check")).out).toBe([refused("one"), `${path.join(plugins, "tool")}: ok`, refused("two")].join("\n"));
+    expect(asked()).toBe(1);
   });
 
   test("a running Ardia without the plugin methods gets no manifest 2 plugin", async () => {
@@ -175,10 +195,10 @@ describe("check and install", () => {
   test("a manifest 3 plugin installs from a folder or a lone plugin.json, and only --force replaces it", async () => {
     const source = plugin(sources, "tool", current("tool"), { "main.js": "one" });
     const target = path.join(plugins, "tool");
-    expect(await run("install", { source })).toMatchObject({ code: 0, out: `Installed tool in ${target}. Turn it on in Ardia's Settings › Plugins.` });
+    expect(await run("install", { source })).toMatchObject({ code: 0, out: `Installed tool in ${target}. Turn it on or off in Ardia's Settings › Plugins.` });
     expect(await run("install", { source })).toMatchObject({ code: 1, err: "ardia plugins install: tool is already installed (--force replaces it)" });
     fs.writeFileSync(path.join(source, "main.js"), "two");
-    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. Ardia's Settings › Plugins shows if it's on.`);
+    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. Turn it on or off in Ardia's Settings › Plugins.`);
     expect(fs.readFileSync(path.join(target, "main.js"), "utf8")).toBe("two");
     const lone = path.join(sources, "lone.json");
     fs.writeFileSync(lone, JSON.stringify(current("lone")));
@@ -191,11 +211,11 @@ describe("check and install", () => {
     plugin(plugins, "tool", current("tool"));
     const fake = await startCurrent();
     const target = path.join(plugins, "tool");
-    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. Ardia's Settings › Plugins shows if it's on.`);
+    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. Turn it on or off in Ardia's Settings › Plugins.`);
     fake.errors.set("plugins.disable", { code: "failed", message: "It's busy." });
-    expect((await run("install", { source, force: true })).out).toContain("shows if it's on");
+    expect((await run("install", { source, force: true })).out).toContain("Turn it on or off in");
     fake.errors.delete("plugins.disable");
-    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. It's off: turn it on in Ardia's Settings › Plugins.`);
+    expect((await run("install", { source, force: true })).out).toBe(`Replaced tool in ${target}. It's off: turn it on in Ardia's Settings › Plugins, or with ardia plugins enable tool.`);
   });
 
   test("a link inside a plugin is refused", async () => {
@@ -227,13 +247,13 @@ describe("list", () => {
 
   const listing = (state: string) =>
     [
-      "broken  not loaded by Ardia",
+      `broken  ${NOT_LOADED}`,
       `  problem: ${path.join(plugins, "broken", "plugin.json")} doesn't parse: line 1 column 3: Expecting property name enclosed in double quotes`,
-      "compact  not loaded by Ardia",
+      `compact  ${NOT_LOADED}`,
       `  problem: ${ONLY_3} has no manifest version${setting('{"values": {"a": 1}}')}`,
-      "later 1.0.0  not loaded by Ardia",
+      `later 1.0.0  ${NOT_LOADED}`,
       "  problem: manifest 4 needs a newer Ardia (this one reads up to 3)",
-      "old 1.0.0  not loaded by Ardia",
+      `old 1.0.0  ${NOT_LOADED}`,
       `  problem: ${ONLY_3} is manifest 2${LOOK}`,
       `tool 1.0.0  ${state}`,
       `wrong 1.0.0  ${state}`,
@@ -278,8 +298,15 @@ describe("enable, disable, call and remove", () => {
     expect(await run("enable", { name: "tool" })).toEqual({ code: 1, out: "", err: "ardia plugins enable: turn tool on in Ardia's Settings › Plugins; it doesn't take that from the ardia command", noted });
     expect(await run("disable", { name: "tool" })).toEqual({ code: 1, out: "", err: "ardia plugins disable: turn tool off in Ardia's Settings › Plugins; it doesn't take that from the ardia command", noted });
     expect(await run("call", { name: "tool", tool: "x" })).toEqual({ code: 1, out: "", err: "ardia plugins call: this Ardia doesn't run plugin tools for the ardia command", noted });
-    expect(await run("remove", { name: "tool" })).toEqual({ code: 0, out: "Removed tool.", err: "", noted: [] });
+    expect(await run("remove", { name: "tool" })).toEqual({ code: 0, out: "Removed tool.", err: "ardia plugins remove: Ardia remembers whether tool was on, so a plugin installed later as tool can start on. Settings › Plugins turns it off.", noted: [] });
     expect(fs.existsSync(path.join(plugins, "tool"))).toBe(false);
+  });
+
+  test("an official plugin is left to Ardia's own Settings while it runs", async () => {
+    plugin(plugins, "cli", { ...current("cli"), official: true });
+    await startCurrent();
+    expect(await run("remove", { name: "cli" })).toMatchObject({ code: 1, out: "", err: "ardia plugins remove: remove cli in Ardia's Settings › Plugins" });
+    expect(fs.existsSync(path.join(plugins, "cli"))).toBe(true);
   });
 
   test("a plugin Ardia doesn't load can't be turned on, but can be removed while it runs", async () => {

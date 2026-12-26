@@ -10,7 +10,7 @@ import { dumps, type JsonObject, type Value } from "./json.ts";
 import { listAt, openAt, renamePaths } from "./libc.ts";
 import { expandUser, join, purePath } from "./paths.ts";
 import { shown } from "./printable.ts";
-import { isPluginId, MANIFEST, manifestId, manifestProblems, manifestTitle, runsOnOlderArdia, versionProblem } from "./plugin-rules.ts";
+import { isPluginId, MANIFEST, manifestId, manifestProblems, manifestTitle, retiredManifest, versionProblem } from "./plugin-rules.ts";
 import { strOf } from "./util/repr.ts";
 import { isDict, isList, isStr, truthy } from "./util/values.ts";
 import { CliError } from "./util/exceptions.ts";
@@ -86,9 +86,21 @@ function entries(folder: string): string[] {
   }
 }
 
-function whyNotLoaded(folder: string): string | undefined {
+function manifestChecker(args: Args, allowOfficial: boolean): (manifest: JsonObject) => Promise<string[]> {
+  let runsOlder: boolean | undefined;
+  return async (manifest) => {
+    const retired = retiredManifest(args, manifest);
+    if (retired !== undefined) {
+      runsOlder ??= (await ask(args, "plugins", undefined, undefined, null)).ok;
+      if (!runsOlder) return [retired];
+    }
+    return manifestProblems(args, manifest, { allowOfficial });
+  };
+}
+
+function whyNotLoaded(args: Args, folder: string): string | undefined {
   try {
-    return versionProblem(readManifest(folder));
+    return versionProblem(args, readManifest(folder));
   } catch (error) {
     return errorText(error);
   }
@@ -110,8 +122,9 @@ function filesListing(args: Args, notLoaded: Set<Value>): JsonObject[] {
     const entry = join(folder, name);
     try {
       const manifest = readManifest(entry);
-      const problems = manifestProblems(args, manifest, { allowOfficial: false });
-      if (versionProblem(manifest) !== undefined) notLoaded.add(name);
+      const version = versionProblem(args, manifest);
+      if (version !== undefined) notLoaded.add(name);
+      const problems = version === undefined ? manifestProblems(args, manifest, { allowOfficial: false }) : [version];
       const id = manifestId(manifest);
       const field = manifest.get("manifest") === 3n ? "id" : "name";
       if (id !== name) problems.push(`${field} is ${text(id ?? null)}, but its folder is ${name}`);
@@ -173,7 +186,7 @@ function pluginLine(plugin: Value, unknown: string, notLoaded: ReadonlySet<Value
     if (!isList(problems)) throw new CliError("Ardia returned a plugin entry whose problems aren't a list", 1, "invalid_value");
     listed = problems;
   }
-  return [`${text(plugin.get("name") as Value)}${versionText}  ${stateOf(plugin, notLoaded.has(plugin.get("name") as Value) ? "not loaded by Ardia" : unknown)}${running}${adds}`, listed];
+  return [`${text(plugin.get("name") as Value)}${versionText}  ${stateOf(plugin, notLoaded.has(plugin.get("name") as Value) ? "not loaded by Ardia 0.2.51 and later" : unknown)}${running}${adds}`, listed];
 }
 
 function refuseUnknownMethod(verb: string, message: string, io: Io): number {
@@ -429,9 +442,8 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     io.complain(`ardia plugins install: ${errorText(osError(error))}`);
     return 1;
   }
-  const olderArdia = runsOnOlderArdia(manifest) && (await ask(args, "plugins", undefined, undefined, null)).ok;
-  const problemsOf = (found: JsonObject) => (olderArdia && runsOnOlderArdia(found) ? [] : manifestProblems(args, found, { allowOfficial: false }));
-  const problems = problemsOf(manifest);
+  const problemsOf = manifestChecker(args, false);
+  const problems = await problemsOf(manifest);
   if (problems.length > 0) {
     for (const problem of problems) io.complain(`ardia plugins install: ${problem}`);
     return 1;
@@ -462,7 +474,7 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     }
     verifyCopy(staged);
     const copied = readManifest(staged);
-    const again = [...problemsOf(copied), ...(manifestId(copied) === name ? [] : [`its name changed to ${text(manifestId(copied) ?? null)} while it was copied`])];
+    const again = [...(await problemsOf(copied)), ...(manifestId(copied) === name ? [] : [`its name changed to ${text(manifestId(copied) ?? null)} while it was copied`])];
     if (again.length > 0) throw new ConfigError(again.join("; "));
     if (force && present(target)) {
       const reply = await ask(args, "plugins.disable", new Map<string, Value>([["name", name]]), undefined, null);
@@ -489,12 +501,13 @@ async function cmdInstall(args: Args, io: Io): Promise<number> {
     throw error;
   }
   removeQuietly(staging);
-  const state = turnedOff ? "It's off: turn it on in Ardia's Settings › Plugins" : replacing ? "Ardia's Settings › Plugins shows if it's on" : "Turn it on in Ardia's Settings › Plugins";
+  const older = turnedOff || retiredManifest(args, manifest) !== undefined;
+  const state = older ? `It's off: turn it on in Ardia's Settings › Plugins, or with ardia plugins enable ${name}` : "Turn it on or off in Ardia's Settings › Plugins";
   io.say(`${replacing ? "Replaced" : "Installed"} ${name} in ${target}. ${state}.`);
   return 0;
 }
 
-function cmdCheck(args: Args, io: Io): number {
+async function cmdCheck(args: Args, io: Io): Promise<number> {
   const given = args["target"] as string | undefined;
   const installed = !(given && (given.includes("/") || given.endsWith(".json")));
   let targets: string[];
@@ -504,12 +517,13 @@ function cmdCheck(args: Args, io: Io): number {
     const folder = pluginsFolder(args);
     targets = isDir(folder) ? entries(folder).filter(isPluginId).map((name) => join(folder, name)) : [];
   }
+  const problemsOf = manifestChecker(args, !installed);
   const report: JsonObject[] = [];
   for (const target of targets) {
     let problems: string[];
     try {
       const manifest = readManifest(target);
-      problems = manifestProblems(args, manifest, { allowOfficial: !installed });
+      problems = await problemsOf(manifest);
       const folderName = target.slice(target.lastIndexOf("/") + 1);
       const id = manifestId(manifest);
       const field = manifest.get("manifest") === 3n ? "id" : "name";
@@ -575,6 +589,11 @@ async function cmdRemove(args: Args, io: Io): Promise<number> {
     io.complain(`ardia plugins remove: ${running ? noPluginHere(args, name) : `there's no plugin ${name}`}`);
     return 1;
   }
+  let manifest: JsonObject | undefined;
+  try {
+    manifest = readManifest(target);
+  } catch {}
+  if (running && manifest?.get("official") === true) return refuseUnknownMethod("remove", `remove ${name} in Ardia's Settings › Plugins`, io);
   if (isSymlink(target)) fs.unlinkSync(target);
   else {
     if (!isDir(target)) {
@@ -586,6 +605,7 @@ async function cmdRemove(args: Args, io: Io): Promise<number> {
     fs.rmSync(target, { recursive: true });
   }
   io.say(`Removed ${name}.`);
+  if (manifest?.get("manifest") === 3n) io.complain(`ardia plugins remove: Ardia remembers whether ${name} was on, so a plugin installed later as ${name} can start on. Settings › Plugins turns it off.`);
   return 0;
 }
 
@@ -596,7 +616,7 @@ async function cmdToggle(verb: string, args: Args, io: Io): Promise<number> {
     if (lacksMethod(reply.failure)) {
       const remote = reply.remote;
       if (!remote && !isInstalled(args, name)) return refuseUnknownMethod(verb, noPluginHere(args, name), io);
-      const reason = remote ? undefined : whyNotLoaded(join(pluginsFolder(args), name));
+      const reason = remote ? undefined : whyNotLoaded(args, join(pluginsFolder(args), name));
       if (reason !== undefined) return refuseUnknownMethod(verb, `Ardia doesn't load ${name}: ${reason}`, io);
       return refuseUnknownMethod(verb, `turn ${name} ${verb === "enable" ? "on" : "off"} in ${remote ? "that Ardia's" : "Ardia's"} Settings › Plugins; it doesn't take that from the ardia command`, io);
     }
@@ -656,6 +676,15 @@ function isRemoteHost(): boolean {
   }
 }
 
+function installs(args: Args, folder: string): boolean {
+  try {
+    const manifest = readManifest(folder);
+    return retiredManifest(args, manifest) === undefined && manifestProblems(args, manifest, { allowOfficial: false }).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 function noteLegacy(args: Args, io: Io): void {
   const where = files.places(args["data_dir"] as string | undefined);
   if (io.broken || where.legacy === undefined || isRemoteHost()) return;
@@ -666,7 +695,7 @@ function noteLegacy(args: Args, io: Io): void {
   } catch {
     return;
   }
-  const count = names.filter((name) => isPluginId(name) && isDir(join(older, name)) && !exists(join(here, name)) && whyNotLoaded(join(older, name)) === undefined).length;
+  const count = names.filter((name) => isPluginId(name) && isDir(join(older, name)) && !exists(join(here, name)) && installs(args, join(older, name))).length;
   if (count === 0) return;
   io.complain(`ardia plugins list: Ardia doesn't read the ${count} ${count === 1 ? "plugin" : "plugins"} in ${older}. Install ${count === 1 ? "it" : "each"} again: ardia plugins install ${quoteShellWord(older)}/NAME`);
 }

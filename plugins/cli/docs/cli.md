@@ -170,11 +170,12 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
 - `ardia hooks run|install|uninstall|list` runs the hooks in `hooks.json`, at login through a LaunchAgent on macOS
   or a systemd user service on Linux (see Linux below and `docs/automation.md`).
 - `ardia plugins list|install|check|remove|enable|disable|call|path` installs and manages plugins in the config
-  folder's `plugins/`. Ardia 0.2.51 and later run only manifest 3 plugins, so `check` and `install` refuse any other, and
-  `list` marks an installed one `not loaded by Ardia`. `install` still copies a manifest 1 or 2 plugin when the running
-  Ardia is an older one, which it tells by the `plugins` method and which checks the plugin itself. Current Ardia has no plugin methods on its control socket: `list` reads the
-  folder, `enable` and `disable` point to Settings › Plugins and `call` says it can't (all exit 1), and `remove` deletes
-  the plugin's folder. An older Ardia that has those methods still answers them.
+  folder's `plugins/`. Ardia 0.2.51 and later run only manifest 3 plugins, so `check` and `install` refuse any other and
+  `list` marks an installed one. When the running Ardia is an older one, which the `plugins` method tells, `check` and
+  `install` check manifest 1 and 2 as before instead. Current Ardia has no plugin methods on its control socket: `list`
+  reads the folder, `enable` and `disable` point to Settings › Plugins and `call` says it can't (all exit 1), and
+  `remove` deletes the plugin's folder, except an official plugin's, which Settings › Plugins removes. An older Ardia
+  that has those methods still answers them.
 - `ardia feedback --title TITLE [--kind bug|slow|idea|other] [--attach FILE]… [--command CMD] [--data-dir DIR] TEXT|-`
   reports a problem or an idea to the developer (see Feedback and the star nudge). Exit 0 sent (or the same report
   already went out today), 1 not sent and kept on the Mac (the line says why), 2 a missing or bad title, description
@@ -3913,10 +3914,19 @@ the `js/*` recordings:
   unsupported argument syntax, or non-UTF-8 environment paths/locale each fail directly with a descriptive error message, exit status,
   and an existing telemetry `error_code` (`invalid_value`, `file_error`, `internal_error`, `usage_error`, or `interrupted`). Under
   `ARDIA_BROWSE_FOR_PLUGIN`, non-UTF-8 paths/environment/locale are refused with `plugin_refused`.
-- `plugins check` and `plugins install` refuse every manifest but 3 before any other check (`ts/src/plugin-rules.ts`),
-  where Python checked manifest 1 and 2 against `plugin.schema.json`. The parity cases that pinned those checks went with
-  the checker; `ts/tests/plugins-manifest-3-only.test.ts` covers what `plugins` does now. Manifest 3 is checked by
-  `ts/src/plugin-v3.ts`; only the reserved plugin and program names still come from the schema's `x-ardia-rules`.
+- `plugins check` and `plugins install` refuse manifest 1 and 2 unless a running Ardia still answers `plugins`, where Python
+  always checked them. The parity cases that ran those checks without Ardia are gone; `ts/tests/m2b-v2.test.ts` and
+  `ts/tests/plugin-reserved-programs.test.ts` test the checks and `ts/tests/plugins-manifest-3-only.test.ts` the refusal.
+- `plugins check` (and `plugins install`) on a manifest 2 runs Ardia's own manifest checker, vendored from ardia main's
+  `apps/browser/src/lib` into `ts/src/app-manifest` with `.ts` on its relative imports, a few helpers exported for the
+  CLI (and `networkLabel`), and `packages/core/src/idn.ts` beside it for `urlParts.ts`'s `@ardia/core` import; it reads
+  `permissions.state` (state events and tab intents) and the `siteSwitches` and `pageBar` contributions as the app does,
+  after the schema, plus the manifest-only app rules driven by the
+  schema's `x-ardia-rules` (approved settings, hooks that need tabs) and `contributes.settings.defaults` against
+  config.schema.json. Python checks a manifest 2 only against the schema and two rules (main or sidecar, not both;
+  activationEvents only go with a main), so it can call ok a manifest Ardia refuses. Neither side checks what depends on
+  the running app: built-in-only keys (`alwaysOn`, `official`, `autoInstall`, `afterUpdate`), the app version and the
+  app's current settings.
 - `plugins install` copies a plugin folder by descriptor: each folder and file is opened without following
   links, and a link, FIFO, socket or device met during the copy fails the install with the same message Python gives for
   a link found beforehand (or `isn't a regular file or folder` for the others), with the size cap counted as it copies.
