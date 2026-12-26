@@ -305,8 +305,9 @@ function onlySettings(manifest: JsonObject, version: bigint): JsonObject | undef
 }
 
 function settingsCommand(args: Args, settings: JsonObject): string | undefined {
-  const dataDir = args["data_dir"] as string | undefined;
-  const approved = stringsOf(dictOr(pluginSchema(files.places(dataDir)).get("x-ardia-rules")).get("approvedSettings"));
+  const given = args["data_dir"] as string | undefined;
+  const dataDir = files.explicitDataRoot(given);
+  const approved = stringsOf(dictOr(pluginSchema(files.places(given)).get("x-ardia-rules")).get("approvedSettings"));
   if (approved.some((key) => typeof key === "string" && settings.has(key))) return undefined;
   const params = dumps(new Map([["values", settings]]), "spaced", true);
   const shown = params.length > LONGEST_COMMAND ? `'{"values": {…}}'` : quoteShellWord(params);

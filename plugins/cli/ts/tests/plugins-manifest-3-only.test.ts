@@ -110,6 +110,18 @@ describe("the manifest version", () => {
     expect(problemOf({ name: "a", settings: { limit: 5 } }, { data_dir: "/tmp/my data" })).toEndWith(`'{"values": {"limit": 5}}' --data-dir '/tmp/my data'`);
   });
 
+  test("the settings command names a data folder that came from the environment", () => {
+    const before = process.env["ARDIA_DATA_DIR"];
+    process.env["ARDIA_DATA_DIR"] = "/tmp/other profile";
+    try {
+      expect(problemOf({ name: "a", settings: { limit: 5 } }, {})).toEndWith(`'{"values": {"limit": 5}}' --data-dir '/tmp/other profile'`);
+      expect(problemOf({ name: "a", settings: { limit: 5 } })).toEndWith(` --data-dir ${data}`);
+    } finally {
+      if (before === undefined) delete process.env["ARDIA_DATA_DIR"];
+      else process.env["ARDIA_DATA_DIR"] = before;
+    }
+  });
+
   test("the settings command keeps quotes, hides nothing and isn't printed when huge", () => {
     expect(problemOf({ name: "a", settings: { note: "it's \u202e\u001b[31m" } })).toContain(`--params '{"values": {"note": "it'"'"'s \\u202e\\u001b[31m"}}' --data-dir`);
     expect(problemOf({ name: "a", settings: { note: "x".repeat(5000) } })).toBe(`${ONLY_3} has no manifest version${setting('{"values": {…}}')}`);
