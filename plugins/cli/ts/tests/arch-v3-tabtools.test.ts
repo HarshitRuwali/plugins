@@ -13,8 +13,10 @@ import { encodePng } from "../src/browse/media/png.ts";
 import { closedMenu, mouseClickBatch, mouseStroke } from "../src/browse/act/pointer.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
 import { SOCKET_FILE } from "../src/browse/daemon/announce.ts";
-import { BrowseError, OutcomeUnknown, PageBusy } from "../src/browse/daemon-errors.ts";
+import { ConnectionLost as LinkLost } from "../src/browse/cdp/link.ts";
+import { BrowseError, ConnectionLost, OutcomeUnknown, PageBusy } from "../src/browse/daemon-errors.ts";
 import { Input, installInput } from "../src/browse/input/input.ts";
+import { PAGE_DRAWS } from "../src/browse/js/index.ts";
 import { answerFields, begin } from "../src/browse/metrics.ts";
 import { Page } from "../src/browse/state/page.ts";
 import { State } from "../src/browse/state/state.ts";
@@ -224,6 +226,37 @@ describe("tabs.input CLI integration", () => {
 
       const actions = sock.calls.filter((c) => c.method === "tabs.input").map((c) => c.params["action"]);
       expect(actions).toEqual(["click", "dblclick", "wheel", "text", "key"]);
+    } finally {
+      await sock.close();
+    }
+  });
+
+  test("an unacknowledged click on a page that draws no frames keeps its code and names the reason", async () => {
+    const sock = await startControlSocket((method) => {
+      if (method === "methods") return { result: [{ name: "tabs.input" }] };
+      return { result: { tab: "tab-1", action: "click", acked: false } };
+    });
+    try {
+      const { page, cdpCalls } = makeFakePage(sock.dir);
+      for (const [answer, data] of [["drawing", null], ["stopped", { reason: "no_frames" }]] as const) {
+        page.call = (async (fn: string) => (fn === PAGE_DRAWS ? answer : 1)) as Page["call"];
+        const error = (await nativeMouseClick(page, 10, 10, "left").catch((caught: unknown) => caught)) as BrowseError;
+        expect(error).toBeInstanceOf(OutcomeUnknown);
+        expect(error.code).toBe("outcome_unknown");
+        expect(error.message).toStartWith("Ardia sent the click, but the renderer didn't acknowledge it in time");
+        expect(error.message.includes("isn't drawing frames")).toBe(answer === "stopped");
+        expect(error.data).toEqual(data);
+      }
+      for (const lost of [new ConnectionLost(), new LinkLost()]) {
+        page.call = (async (fn: string) => {
+          if (fn === PAGE_DRAWS) throw lost;
+          return 1;
+        }) as Page["call"];
+        const error = (await nativeMouseClick(page, 10, 10, "left").catch((caught: unknown) => caught)) as BrowseError;
+        expect(error.code).toBe("outcome_unknown");
+        expect(error.data).toBeNull();
+      }
+      expect(cdpCalls).toHaveLength(0);
     } finally {
       await sock.close();
     }

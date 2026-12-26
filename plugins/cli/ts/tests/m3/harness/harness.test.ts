@@ -285,7 +285,7 @@ describe("divergences", () => {
       ["out", message({ id: 8, method: "Runtime.callFunctionOn", sessionId: "SESSION-B", params: { ...call, objectId: "HANDLE-XYZ" } })],
       ["in", message({ id: 8, result: {} })], ["out", message({ id: 9, method: "DOM.describeNode", sessionId: "SESSION-B", params: { objectId: "NODE-2" } })]];
     const names = namesFor({});
-    expect(names).toEqual(["world-handle", "oopif-auto-attach", "temp-tab-marker", "shadow-pierce"]);
+    expect(names).toEqual(["world-handle", "oopif-auto-attach", "first-frame", "temp-tab-marker", "shadow-pierce"]);
     expect(compared(shaped(python, {}, []), shaped(ts, {}, []), LIVE).length).toBeGreaterThan(0);
     expect(compared(shaped(python, {}, names), shaped(ts, {}, names), LIVE)).toEqual([]);
   });

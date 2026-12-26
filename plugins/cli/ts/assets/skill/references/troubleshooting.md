@@ -18,7 +18,8 @@ These are the places it differs, and what to do when something goes wrong.
 
 A click, key press, typing or scroll the page never received fails with `input_not_delivered` (`target_replaced` when
 the page redrew the element first: find it again); one it only partly
-received reports an unknown outcome. Check the page before retrying, and never repeat a submit blindly. Input is
+received reports an unknown outcome. Check the page before retrying, and never repeat a submit blindly. With
+`reason: "no_frames"` the page isn't drawing: on a Mac, unlock the screen or wake the display first. Input is
 instant; `--humanize` (or `AGENT_BROWSER_HUMANIZE=1`) gives curved mouse paths, human press timing, wheel scrolling
 and per-character typing.
 

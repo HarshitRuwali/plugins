@@ -533,7 +533,7 @@ export function connectFailure(error: Error): NotConnected {
 }
 
 function turnedAway(error: Error): boolean {
-  return ["ECONNRESET", "EPIPE"].includes((error as NodeJS.ErrnoException).code ?? "");
+  return ["ECONNRESET", "EPIPE", "ENOTCONN"].includes((error as NodeJS.ErrnoException).code ?? "");
 }
 
 function servingPid(fd: unknown): number | null {

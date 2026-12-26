@@ -97,10 +97,10 @@ describe("a control socket with no free connection", () => {
     expect(performance.now() - started).toBeLessThan(900);
   });
 
-  test("Linux reports the same refusal as a reset connection", () => {
+  test("Linux and macOS report the same refusal as a reset, broken or missing connection", () => {
     const reset = Object.assign(new Error("connect ECONNRESET /tmp/ArdiaControl.sock"), { code: "ECONNRESET" });
     expect(connectFailure(reset)).toBeInstanceOf(SocketFull);
-    expect(connectFailure(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).toBeInstanceOf(SocketFull);
+    for (const code of ["EPIPE", "ENOTCONN"]) expect(connectFailure(Object.assign(new Error(`write ${code}`), { code }))).toBeInstanceOf(SocketFull);
     const gone = connectFailure(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
     expect(gone).toBeInstanceOf(NotConnected);
     expect(gone).not.toBeInstanceOf(SocketFull);
@@ -131,7 +131,7 @@ describe("a connection that fails after it opened", () => {
   };
 
   test("before Ardia said hello, the call is tried again and sent once", async () => {
-    for (const code of ["EPIPE", "ECONNRESET"]) {
+    for (const code of ["EPIPE", "ECONNRESET", "ENOTCONN"]) {
       const { answer, opened, asked } = await failing(code, false);
       expect(answer).toEqual({ ok: true });
       expect(opened).toBe(2);
@@ -140,10 +140,12 @@ describe("a connection that fails after it opened", () => {
   });
 
   test("after Ardia said hello, the call is never sent twice", async () => {
-    const { answer, opened } = await failing("EPIPE", true);
-    expect(answer).toBeInstanceOf(ControlRefused);
-    expect(answer).not.toBeInstanceOf(NotConnected);
-    expect(opened).toBe(1);
+    for (const code of ["EPIPE", "ENOTCONN"]) {
+      const { answer, opened } = await failing(code, true);
+      expect(answer).toBeInstanceOf(ControlRefused);
+      expect(answer).not.toBeInstanceOf(NotConnected);
+      expect(opened).toBe(1);
+    }
   });
 });
 

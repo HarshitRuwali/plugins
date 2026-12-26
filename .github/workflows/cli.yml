@@ -171,6 +171,16 @@ jobs:
           fi
           diff -u "$RUNNER_TEMP/ardia-plugin.schema.json" plugins/cli/ts/assets/plugin.schema.json \
             || { echo "::error::plugins/cli/ts/assets/plugin.schema.json isn't ardia $ardia_ref's docs/plugin.schema.json: copy it over"; exit 1; }
+      - name: Compare with the config folder table of ardia main
+        run: |
+          set -euo pipefail
+          table=crates/ardia-app/src/plugins/folders/shared_table.json
+          if ! curl -fsSL "https://raw.githubusercontent.com/ardia-browser/ardia/main/$table" -o "$RUNNER_TEMP/config-folders.json"; then
+            echo "::warning::ardia main doesn't publish $table: the vendored copy wasn't compared"
+            exit 0
+          fi
+          diff -u "$RUNNER_TEMP/config-folders.json" plugins/cli/ts/assets/config-folders.json \
+            || { echo "::error::plugins/cli/ts/assets/config-folders.json isn't ardia main's $table: copy it over"; exit 1; }
 
   main:
     name: Manifest v3 main on ubuntu-24.04

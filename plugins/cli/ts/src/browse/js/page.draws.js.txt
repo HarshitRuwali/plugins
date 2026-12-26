@@ -1,0 +1,4 @@
+(limit) => new Promise((done) => {
+  const timer = setTimeout(() => done("stopped"), limit);
+  requestAnimationFrame(() => { clearTimeout(timer); done("drawing"); });
+})

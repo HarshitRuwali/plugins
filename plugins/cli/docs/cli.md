@@ -603,6 +603,16 @@ frame focused inside it), as after a press into that button. Chrome delivers thi
 on screen; a failure there is a frame this check missed, not a hidden tab. The listeners add no DOM and nothing the
 page's world can enumerate.
 
+After a navigation the browser holds back clicks and keys until the new page has shown its first frame, for up to 4 s
+(inserted text and `eval` still get through). When frames are late, as they can be with the display asleep, a command
+that came right after `open` lost its input there. So the first input to each document waits for the page's first
+`paint` entry, or until 4.5 s after the navigation's answer, before it aims or focuses, so a page that shifts meanwhile
+isn't clicked in the wrong place. A document is asked once: a page that stays blank delays its first input only, and
+one that has painted, or is older, costs one read. Lost or unacknowledged input is followed by one more check (1.5 s at
+most), then counted again: when no animation frame comes within 0.4 s, the error keeps its code (`input_not_delivered`
+or `outcome_unknown`), carries `reason: "no_frames"` in its data and says that the page isn't drawing frames, instead
+of suspecting an overlay.
+
 Held keys and buttons are tracked before each dispatch, and a gesture that's interrupted releases them in a
 bounded (2 s), shielded `finally`; `keydown` and `mouse down` stay held across commands on purpose (and keep the
 connection up). An interrupted drag reports an unknown outcome.
@@ -1839,8 +1849,10 @@ version of that unsound: e7f251520 and the commits before it).
   `--port` server sets the override where the tab is, as before. Telemetry: `viewport_set` on the command event;
   watch `error_code` `viewport_needs_hidden_tab` and `viewport_unsupported` on `set`.
 - Ardia takes a limited number of control connections and turns the next one away before reading anything (on Linux Bun
-  reports that as `connect ECONNRESET`, or sometimes `EPIPE` on the first write, `connectFailure`). `controlCall` tries again every 100 ms for up to 2 s, within
-  its own timeout. If none frees up, `set viewport` answers `unreachable` and says too many programs are connected, never
+  reports that as `connect ECONNRESET`, or sometimes `EPIPE` on the first write, and macOS can report `ENOTCONN` there,
+  `connectFailure`). Until Ardia has answered `hello` nothing else was sent, so `controlCall` tries again every 100 ms
+  for up to 2 s, within its own timeout; after that answer only reads such as `windows` are sent a second time. If none
+  frees up, `set viewport` answers `unreachable` and says too many programs are connected, never
   `viewport_needs_hidden_tab`.
 
 A refused `Target.attachToTarget` also says what Ardia's own tab list has for that page (`ardia windows`): the tab and
@@ -3982,16 +3994,28 @@ The same CLI, with these differences:
 
 - A fresh installation uses `${XDG_DATA_HOME:-~/.local/share}/ardia-gpui` for the socket and its `Chromium`
   subdirectory for the control file and profiles. An adopted profile can still use the flat data directory
-  `${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia`. See How it finds Ardia. The legacy config folder is
-  `<data dir>/config` (`${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia/config` by default, which the app
-  reads too; on macOS the default is `~/.config/ardia`), so `hooks.json` lives there as well for an Ardia that binds its
-  socket beside it; the current app, whose socket is in `ardia-gpui`, reads `$HOME/.config/ardia/hooks.json` as on
-  macOS, so the `hooks` commands use the file of the app whose socket they would reach, and `hooks run` watches the file
-  of the app it connected to, switching before it subscribes when it reaches the other one. CLI home
+  `${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia`. See How it finds Ardia. The default config folder
+  (`config.json`, `themes/`, `plugins/`) is `${XDG_CONFIG_HOME:-~/.config}/ardia` (or `<data dir>/config` with
+  `--data-dir` or `$ARDIA_DATA_DIR`), matching the GPUI app; `ARDIA_CONFIG_HOME` and relative `XDG_CONFIG_HOME` are
+  ignored. A pure legacy install with no `ardia-gpui` data dir and no root config files still falls back to
+  `${XDG_CONFIG_HOME:-~/.config}/ardia/config`. The older `config/` folder
+  (under `$ARDIA_CONFIG_HOME/ardia` when that is an absolute path) is never moved or changed by this. What it still
+  holds is named on stderr with the command that brings it over: settings by the `config` commands, themes by
+  `theme list` and `theme use`, plugins by `plugins list`. Once the new `config.json` exists, only `config path` and
+  `config check` still mention older settings. Creating `config.json` leaves `theme` out when the older folder has a
+  `config.json` so a theme picked there stays active, and the `theme` commands work there until the new `config.json`
+  has a `theme`. The app follows the `XDG_CONFIG_HOME` it was started with: a program that sets its own for the commands
+  it runs makes `ardia` use another folder than the app. The legacy hooks folder is `<data dir>/config`
+  (`${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia/config` by default, which the old app reads too; on
+  macOS the default is `~/.config/ardia`), so `hooks.json` lives there for an Ardia that binds its socket beside it;
+  the current app, whose socket is in `ardia-gpui`, reads the first `hooks.json` found in
+  `${XDG_CONFIG_HOME:-~/.config}/ardia`, the older `config/` folder and `~/.config/ardia`, so the
+  `hooks` commands use the file of the app whose socket they would reach, and `hooks run` watches the file of the app
+  it connected to, switching before it subscribes when it reaches the other one. CLI home
   `${XDG_DATA_HOME:-~/.local/share}/ardia/cli`, bin dir `~/.local/bin`, hooks log
   `${XDG_STATE_HOME:-~/.local/state}/ardia/hooks.log` (rotated at 5 MB as on macOS). An `XDG_*_HOME` that isn't an
   absolute path is ignored, as the XDG spec, systemd and the engine's CLI installer do, except `XDG_CONFIG_HOME` (and
-  `ARDIA_CONFIG_HOME`) for the data dir and config folder, where Chromium takes any non-empty value.
+  `ARDIA_CONFIG_HOME`) for the flat data dir and legacy hooks folder, where Chromium takes any non-empty value.
 - `ardia hooks install` writes `${XDG_CONFIG_HOME:-~/.config}/systemd/user/dev.ardia.hooks.service` (`Type=exec`,
   `ExecStart` the installed `current/bin/ardia hooks run --log <log>`, `WorkingDirectory` the home folder (the
   installing shell's folder when `XDG_DATA_HOME` is relative), `PATH`

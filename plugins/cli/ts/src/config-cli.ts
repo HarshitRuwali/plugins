@@ -13,7 +13,7 @@ import { alignLeft, codePointCount } from "./util/codepoints.ts";
 import { isDict, isStr, truthy } from "./util/values.ts";
 import { JsonDecodeError, JsonValueError } from "./util/json-decode.ts";
 import { exists, isFile, lexists, mkdirs, nameOf, osError, OsError, parentOf } from "./util/os-errors.ts";
-import { splitShellWords } from "./util/shell-words.ts";
+import { quoteShellWord, splitShellWords } from "./util/shell-words.ts";
 import { PythonError, TypedError } from "./util/exceptions.ts";
 import { trimSpace } from "./util/space.ts";
 
@@ -24,9 +24,16 @@ function errorText(error: OsError): string {
   return `${name}${error.strerror ?? error.text()}`;
 }
 
-export function guarded(prefix: string, handler: Handler, args: Args, io: Io): number {
+export function guarded(
+  prefix: string,
+  handler: Handler,
+  args: Args,
+  io: Io,
+  resolveWhere?: (where: Places) => Places,
+): number {
   try {
-    return handler(args, files.places(args["data_dir"] as string | undefined), io);
+    const where = files.places(args["data_dir"] as string | undefined);
+    return handler(args, resolveWhere ? resolveWhere(where) : where, io);
   } catch (error) {
     if (error instanceof ConfigError) {
       io.noteError(error.message.startsWith("unknown setting") ? "unknown_setting" : "config_error");
@@ -95,21 +102,27 @@ function configInit(_args: Args, where: Places, io: Io): number {
     mkdirs(folder, true, true);
     io.say(`created ${folder}/`);
   }
-  create(where.config, files.dump(files.newConfig()), io);
+  create(where.config, files.dump(files.newConfig(where)), io);
   for (const name of [files.CONFIG_SCHEMA, files.THEME_SCHEMA]) {
     const target = join(where.folder, name);
-    const source = join(where.data, files.SCHEMA_FOLDER, name);
     if (lexists(target)) {
       io.say(`kept ${target}`);
       continue;
     }
-    let text: string;
-    try {
-      files.readObject(source, source);
-      text = files.readText(source);
-    } catch (error) {
-      if (!(error instanceof OsError && error.notFound)) throw error;
-      io.complain(`ardia config: no ${name} in ${parentOf(source)} yet; Ardia writes it at launch and copies it here`);
+    const sources = where.writtenSchemas(name);
+    let text: string | undefined;
+    for (const source of sources) {
+      try {
+        files.readObject(source, source);
+        text = files.readText(source);
+        break;
+      } catch (error) {
+        if (error instanceof ConfigError && source !== sources[0]) io.complain(`ardia config: skipped ${error.message}`);
+        else if (!(error instanceof OsError && error.notFound)) throw error;
+      }
+    }
+    if (text === undefined) {
+      io.complain(`ardia config: no ${name} in ${parentOf(sources[0] as string)} yet; Ardia writes it at launch and copies it here`);
       continue;
     }
     create(target, text, io);
@@ -375,7 +388,7 @@ function editorCommand(): [string[], boolean] {
 function configEdit(args: Args, where: Places, io: Io): number {
   if (!lexists(where.config)) {
     mkdirs(where.folder, true, true);
-    create(where.config, files.dump(files.newConfig()), io);
+    create(where.config, files.dump(files.newConfig(where)), io);
   }
   const [command, waits] = editorCommand();
   const program = command[0] as string;
@@ -471,6 +484,24 @@ const HANDLERS: Record<string, Handler> = {
   check: configCheck,
 };
 
+function noteLegacy(verb: string, where: Places, existed: boolean, io: Io): void {
+  if (io.broken || where.legacy === undefined || !files.legacySettings(where)) return;
+  if (!lexists(where.config)) {
+    const copy = `mkdir -p ${quoteShellWord(where.folder)} && cp -rn ${quoteShellWord(`${where.legacy.folder}/.`)} ${quoteShellWord(`${where.folder}/`)}`;
+    io.complain(`ardia config: Ardia doesn't read the settings in ${where.legacy.config}. To use them: ${copy}`);
+  } else if (!existed || verb === "path" || verb === "check") {
+    io.complain(`ardia config: Ardia reads ${where.config}, not the settings in ${where.legacy.config}`);
+  }
+}
+
 export function runConfig(verb: string, args: Args, io: Io): number {
-  return guarded("ardia config", HANDLERS[verb] as Handler, args, io);
+  const noting: Handler = (given, where, out) => {
+    const existed = lexists(where.config);
+    try {
+      return (HANDLERS[verb] as Handler)(given, where, out);
+    } finally {
+      noteLegacy(verb, where, existed, out);
+    }
+  };
+  return guarded("ardia config", noting, args, io);
 }

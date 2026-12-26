@@ -11,6 +11,7 @@ import { JsonDecodeError, JsonValueError } from "./util/json-decode.ts";
 import { exists, isFile, lexists, mkdirs, OsError } from "./util/os-errors.ts";
 import { deepCopy, isDict, valuesEqual } from "./util/values.ts";
 import { reprText } from "./util/repr.ts";
+import { quoteShellWord } from "./util/shell-words.ts";
 
 const CUSTOM_THEME = "custom";
 
@@ -99,9 +100,28 @@ function themeNew(args: Args, where: Places, io: Io): number {
   return 0;
 }
 
+function copyThemes(where: Places, from: string): string {
+  return `mkdir -p ${quoteShellWord(where.themes)} && cp -n ${from} ${quoteShellWord(`${where.themes}/`)}`;
+}
+
+function noteLegacy(where: Places, io: Io): void {
+  if (io.broken || where.legacy === undefined) return;
+  let more: number;
+  try {
+    const here = new Set(files.themeNames(where));
+    more = files.themeNames(where.legacy).filter((name) => !here.has(name)).length;
+  } catch {
+    return;
+  }
+  if (more === 0) return;
+  io.complain(`ardia theme list: ${more} more ${more === 1 ? "theme is" : "themes are"} in ${where.legacy.themes}. To list ${more === 1 ? "it" : "them"} here: ${copyThemes(where, `${quoteShellWord(where.legacy.themes)}/*.json`)}`);
+}
+
 function existingTheme(where: Places, name: string): string {
   files.checkThemeName(name);
   const path = where.theme(name);
+  const legacy = where.legacy?.theme(name);
+  if (!exists(path) && legacy !== undefined && isFile(legacy)) throw new ConfigError(`${name} is in ${where.legacy?.themes}. To use it: ${copyThemes(where, quoteShellWord(legacy))}`);
   if (!exists(path)) throw new ConfigError(`no theme named ${name} in ${where.themes}${didYouMean(name, files.themeNames(where))} (ardia theme new ${name} makes one)`);
   return path;
 }
@@ -442,5 +462,10 @@ const HANDLERS: Record<string, Handler> = {
 };
 
 export function runTheme(verb: string, args: Args, io: Io): number {
-  return guarded("ardia theme", HANDLERS[verb] as Handler, args, io);
+  const handler: Handler = (given, where, out) => {
+    const code = (HANDLERS[verb] as Handler)(given, where, out);
+    if (verb === "list") noteLegacy(where, out);
+    return code;
+  };
+  return guarded("ardia theme", handler, args, io, (where) => files.themePlaces(where, verb === "use" ? (args["name"] as string) : undefined));
 }

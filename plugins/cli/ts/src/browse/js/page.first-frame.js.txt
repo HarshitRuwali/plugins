@@ -1,0 +1,12 @@
+(limit) => new Promise((done) => {
+  const drawn = () => performance.getEntriesByType("paint").length > 0;
+  if (drawn()) return done(true);
+  if (document.visibilityState === "hidden") return done("hidden");
+  const navigation = performance.getEntriesByType("navigation")[0];
+  const left = limit - (performance.now() - (navigation ? navigation.responseStart : 0));
+  if (left <= 0) return done(false);
+  const finish = () => { clearTimeout(timer); observer.disconnect(); done(drawn()); };
+  const timer = setTimeout(finish, left);
+  const observer = new PerformanceObserver(() => { if (drawn()) finish(); });
+  observer.observe({ type: "paint", buffered: true });
+})

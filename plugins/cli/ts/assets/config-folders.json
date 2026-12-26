@@ -1,0 +1,17 @@
+{
+  "cases": [
+    { "name": "macOS", "system": "macos", "env": {}, "folder": "{home}/.config/ardia" },
+    { "name": "macOS ignores XDG_CONFIG_HOME", "system": "macos", "env": { "XDG_CONFIG_HOME": "{root}/xdg" }, "folder": "{home}/.config/ardia" },
+    { "name": "macOS with a named data folder", "system": "macos", "env": { "ARDIA_DATA_DIR": "{root}/data" }, "folder": "{root}/data/config" },
+    { "name": "Windows", "system": "windows", "env": {}, "folder": "{home}/.config/ardia" },
+    { "name": "Windows ignores XDG_CONFIG_HOME", "system": "windows", "env": { "XDG_CONFIG_HOME": "{root}/xdg" }, "folder": "{home}/.config/ardia" },
+    { "name": "Windows with a named data folder", "system": "windows", "env": { "ARDIA_DATA_DIR": "{root}/data" }, "folder": "{root}/data/config" },
+    { "name": "Linux", "system": "linux", "env": {}, "folder": "{home}/.config/ardia" },
+    { "name": "Linux with XDG_CONFIG_HOME", "system": "linux", "env": { "XDG_CONFIG_HOME": "{root}/xdg" }, "folder": "{root}/xdg/ardia" },
+    { "name": "Linux with an empty XDG_CONFIG_HOME", "system": "linux", "env": { "XDG_CONFIG_HOME": "" }, "folder": "{home}/.config/ardia" },
+    { "name": "Linux with a relative XDG_CONFIG_HOME", "system": "linux", "env": { "XDG_CONFIG_HOME": "xdg" }, "folder": "{home}/.config/ardia" },
+    { "name": "Linux with XDG_DATA_HOME", "system": "linux", "env": { "XDG_DATA_HOME": "{root}/share" }, "folder": "{home}/.config/ardia" },
+    { "name": "Linux with ARDIA_CONFIG_HOME, which only the engine reads", "system": "linux", "env": { "ARDIA_CONFIG_HOME": "{root}/engine" }, "folder": "{home}/.config/ardia" },
+    { "name": "Linux with a named data folder", "system": "linux", "env": { "ARDIA_DATA_DIR": "{root}/data", "XDG_CONFIG_HOME": "{root}/xdg" }, "folder": "{root}/data/config" }
+  ]
+}

@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { envSet, home, join, LINUX, purePath } from "./paths.ts";
 import { SOCKET_FILE } from "./protocol.ts";
 
@@ -41,7 +41,13 @@ export function servesGpuiFolder(socket: string, linux: boolean = LINUX): boolea
 }
 
 export function gpuiConfigDir(): string {
-  return join(home(), ".config", "ardia");
+  const xdg = envSet("XDG_CONFIG_HOME");
+  return join(xdg !== undefined && isAbsolute(xdg) ? purePath(xdg) : join(home(), ".config"), "ardia");
+}
+
+export function legacyConfigDir(): string {
+  const engine = envSet("ARDIA_CONFIG_HOME");
+  return join(engine !== undefined && isAbsolute(engine) ? join(purePath(engine), "ardia") : gpuiConfigDir(), "config");
 }
 
 function present(path: string): boolean {

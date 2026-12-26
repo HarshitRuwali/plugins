@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { installedDataDir } from "./control.ts";
 import { dumps, type JsonObject, type Value } from "./json.ts";
 import { envSet, expandUser, home, join, LINUX, purePath, realpath } from "./paths.ts";
+import { gpuiConfigDir, gpuiDataDir, legacyConfigDir } from "./socket-folder.ts";
 import { PythonError } from "./util/exceptions.ts";
 import { codePoints, hasLoneSurrogate } from "./util/codepoints.ts";
 import { JsonDecodeError, JsonValueError, loadJson, noConstants } from "./util/json-decode.ts";
@@ -21,6 +22,7 @@ export const CONFIG_FILE = "config.json";
 export const CONFIG_SCHEMA = "config.schema.json";
 export const THEME_SCHEMA = "theme.schema.json";
 export const SCHEMA_FOLDER = "config-schema";
+const CONFIG_ENTRIES = [CONFIG_FILE, "themes", "plugins"] as const;
 const THEME_NAME = /^[a-z0-9][a-z0-9_-]*$/u;
 export const RESERVED_SETTINGS = [
   "cliControl",
@@ -42,7 +44,17 @@ export class Places {
   constructor(
     readonly folder: string,
     readonly data: string,
+    readonly appData?: string,
+    readonly legacyFolder?: string,
   ) {}
+
+  get legacy(): Places | undefined {
+    return this.legacyFolder === undefined || this.legacyFolder === this.folder ? undefined : new Places(this.legacyFolder, this.data, this.appData);
+  }
+
+  get hasLegacyConfig(): boolean {
+    return this.legacy !== undefined && lexists(this.legacy.config);
+  }
 
   get config(): string {
     return join(this.folder, CONFIG_FILE);
@@ -57,8 +69,13 @@ export class Places {
     return join(this.themes, `${name as string}.json`);
   }
 
+  writtenSchemas(name: string): string[] {
+    const dirs = this.appData === undefined ? [this.data] : [this.data, this.appData];
+    return dirs.map((dir) => join(dir, SCHEMA_FOLDER, name));
+  }
+
   schemaCandidates(name: string): string[] {
-    return [join(this.folder, name), join(this.data, SCHEMA_FOLDER, name)];
+    return [join(this.folder, name), ...this.writtenSchemas(name)];
   }
 
   show(path: string): string {
@@ -73,14 +90,59 @@ export function explicitDataRoot(dataDir: string | undefined): string | undefine
   return root ? purePath(expandUser(root)) : undefined;
 }
 
+function hasConfigEntries(folder: string): boolean {
+  return CONFIG_ENTRIES.some((entry) => lexists(join(folder, entry)));
+}
+
+export function legacySettings(where: Places): boolean {
+  if (where.legacy === undefined) return false;
+  try {
+    const settings = readObject(where.legacy.config, CONFIG_FILE).get("settings");
+    return isDict(settings) && settings.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function followsLegacyTheme(where: Places): boolean {
+  try {
+    return !readObject(where.config, CONFIG_FILE).has("theme");
+  } catch (error) {
+    return error instanceof OsError && error.notFound;
+  }
+}
+
+export function themePlaces(where: Places, name?: Value): Places {
+  const legacy = where.legacy;
+  if (legacy === undefined || !followsLegacyTheme(where)) return where;
+  if (isThemeName(name) && name !== "none") {
+    if (isFile(where.theme(name))) return where;
+    if (isFile(legacy.theme(name))) return legacy;
+  }
+  try {
+    const theme = readObject(legacy.config, CONFIG_FILE).get("theme");
+    return isThemeName(theme) || (name === "none" && theme !== undefined) ? legacy : where;
+  } catch {
+    return where;
+  }
+}
+
 export function places(dataDir: string | undefined): Places {
   const explicit = explicitDataRoot(dataDir);
   if (explicit !== undefined) return new Places(join(explicit, "config"), explicit);
-  return new Places(defaultFolder(), installedDataDir());
+  const folder = defaultFolder();
+  const data = installedDataDir();
+  const appData = LINUX ? gpuiDataDir() : undefined;
+  const legacyFolder = LINUX && folder === gpuiConfigDir() ? legacyConfigDir() : undefined;
+  return new Places(folder, data, appData, legacyFolder);
 }
 
-export function defaultFolder(): string {
-  return LINUX ? join(installedDataDir(), "config") : join(purePath(home()), ".config", "ardia");
+export function defaultFolder(linux: boolean = LINUX): string {
+  if (!linux) return join(purePath(home()), ".config", "ardia");
+  const root = gpuiConfigDir();
+  const legacy = legacyConfigDir();
+  if (!lexists(gpuiDataDir()) && !hasConfigEntries(root) && lexists(legacy)) return legacy;
+  return root;
 }
 
 export function isThemeName(name: Value | undefined): name is string {
@@ -278,12 +340,11 @@ export function roleSpecs(schema: Value | undefined, mode: string): JsonObject {
   return isDict(properties) ? properties : new Map();
 }
 
-export function newConfig(): JsonObject {
-  return new Map<string, Value>([
-    ["$schema", `./${CONFIG_SCHEMA}`],
-    ["theme", null],
-    ["settings", new Map()],
-  ]);
+export function newConfig(where?: Places): JsonObject {
+  const entries: [string, Value][] = [["$schema", `./${CONFIG_SCHEMA}`]];
+  if (!where?.hasLegacyConfig) entries.push(["theme", null]);
+  entries.push(["settings", new Map()]);
+  return new Map<string, Value>(entries);
 }
 
 export function loadConfig(where: Places, create = false): [JsonObject, boolean] {
@@ -294,7 +355,7 @@ export function loadConfig(where: Places, create = false): [JsonObject, boolean]
     if (!(error instanceof OsError && error.notFound)) throw error;
     if (lexists(where.config)) throw new ConfigError(`${where.config} is a link to ${withOsError(() => fs.readlinkSync(where.config), where.config)}, which doesn't exist`);
     if (!create) throw new ConfigError(`there's no ${where.config} yet (ardia config init creates it)`);
-    return [newConfig(), true];
+    return [newConfig(where), true];
   }
   if (document.has("settings") && !isDict(document.get("settings"))) throw new ConfigError(`${CONFIG_FILE}: settings must be an object`);
   return [document, false];

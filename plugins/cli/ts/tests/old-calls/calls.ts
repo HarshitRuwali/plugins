@@ -17,6 +17,9 @@ export type Group = { name: string; calls: Call[] };
 const TIMES = ["60", "600", "601", "1500", "60000", "600000", "600001", "1500ms", "30s"];
 const UNDER_THE_LIMIT = TIMES.filter((value) => value !== "600001");
 const SLOW = "new Promise((resolve) => setTimeout(() => resolve('done'), 700))";
+const NEVER = "new Promise(() => {})";
+const RUNS_OUT = new Set(["601", "1500", "1500ms"]);
+const pageAnswer = (value: string): string => (RUNS_OUT.has(value) ? NEVER : SLOW);
 
 function noteOf(value: string): string | undefined {
   if (!/^\d+$/u.test(value)) return undefined;
@@ -142,18 +145,18 @@ export function groups(site: string): Group[] {
     },
     {
       name: "repl-timeout",
-      calls: [{ id: "repl timeout page", argv: ["open", `${site}/plain`] }, ...timed("repl --timeout", (value) => ["repl", "--timeout", value, "-e", "await sleep(700); 'done'"], { finishes: true, noted: true })],
+      calls: [{ id: "repl timeout page", argv: ["open", `${site}/plain`] }, ...timed("repl --timeout", (value) => ["repl", "--timeout", value, "-e", RUNS_OUT.has(value) ? `await ${NEVER}; 'done'` : "await sleep(700); 'done'"], { finishes: true, noted: true })],
     },
     {
       name: "eval-timeout",
-      calls: [{ id: "eval timeout page", argv: ["open", `${site}/plain`] }, ...timed("eval --timeout", (value) => ["eval", "--timeout", value, SLOW], { finishes: true, noted: true })],
+      calls: [{ id: "eval timeout page", argv: ["open", `${site}/plain`] }, ...timed("eval --timeout", (value) => ["eval", "--timeout", value, pageAnswer(value)], { finishes: true, noted: true })],
     },
     {
       name: "cdp-timeout",
       calls: [
         { id: "cdp timeout page", argv: ["open", `${site}/plain`] },
         { id: "cdp", argv: ["cdp", "Runtime.evaluate", "--param", "expression=1"] },
-        ...timed("cdp --timeout", (value) => ["cdp", "Runtime.evaluate", "--params", JSON.stringify({ expression: SLOW, awaitPromise: true, returnByValue: true }), "--timeout", value], { finishes: true, noted: true }),
+        ...timed("cdp --timeout", (value) => ["cdp", "Runtime.evaluate", "--params", JSON.stringify({ expression: pageAnswer(value), awaitPromise: true, returnByValue: true }), "--timeout", value], { finishes: true, noted: true }),
         { id: "cdp Page.enable", argv: ["cdp", "Page.enable"] },
         { id: "cdp reload", argv: ["cdp", "Page.navigate", "--param", `url=${site}/quiet`] },
         ...timed("cdp wait --timeout", (value) => ["cdp", "wait", "Page.frameNavigated", "--since", "0", "--timeout", value], { noted: true }),

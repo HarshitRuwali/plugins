@@ -30,6 +30,8 @@ import COMMANDS_READ_SCOPED from "./commands.read-scoped.js.txt" with { type: "t
 import FIELDS_SET_VALUE from "./fields.set-value.js.txt" with { type: "text" };
 import FLOWLOG_FIELD from "./flowlog.field.js.txt" with { type: "text" };
 import FLOWRUN_FETCH from "./flowrun.fetch.js.txt" with { type: "text" };
+import PAGE_DRAWS from "./page.draws.js.txt" with { type: "text" };
+import PAGE_FIRST_FRAME from "./page.first-frame.js.txt" with { type: "text" };
 import PAGE_FOCUS_INSIDE from "./page.focus-inside.js.txt" with { type: "text" };
 import PAGEDATA_SCRIPTS from "./pagedata.scripts.js.txt" with { type: "text" };
 import PDFTEXT_JXA from "./pdftext.jxa.js.txt" with { type: "text" };
@@ -79,6 +81,8 @@ export {
   FIELDS_SET_VALUE,
   FLOWLOG_FIELD,
   FLOWRUN_FETCH,
+  PAGE_DRAWS,
+  PAGE_FIRST_FRAME,
   PAGE_FOCUS_INSIDE,
   PAGEDATA_SCRIPTS,
   PDFTEXT_JXA,
