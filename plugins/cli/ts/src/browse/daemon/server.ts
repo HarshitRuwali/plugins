@@ -81,6 +81,11 @@ function stringList(value: unknown): value is string[] {
 
 const INVALID_ARGV = "argv must be a non-empty array of strings";
 
+function asksToClose(request: Request): boolean {
+  const argv = request["argv"];
+  return commandWords(argv) && canonical(argv[0]) === "close";
+}
+
 function commandWords(value: unknown): value is [string, ...string[]] {
   return stringList(value) && Boolean(value[0]);
 }
@@ -168,6 +173,7 @@ export class Daemon {
   private readonly callerCache = new Map<string, Caller | null>();
   readonly producing: Record<ProducerLane, number> = { read: 0, other: 0, wait: 0 };
   private readonly recordedThinIds = new Map<string, number>();
+  private readonly arrivedTooLate = new WeakSet<Request>();
   private readonly outstandingThinIds = new Set<string>();
   private readonly cancelledThinIds = new Set<string>();
   private lastAutoTouchSec = -1;
@@ -497,14 +503,18 @@ export class Daemon {
     }
   }
 
-  async watchTick(): Promise<void> {
+  private connectionGone(): boolean {
     const browser = this.state.browser;
-    if (browser !== null && browser.link !== null && browser.link.lost && !browser.closedByUs) {
-      this.state.lost = true;
+    if (browser?.link?.lost && !browser.closedByUs) this.state.lost = true;
+    return this.state.lost;
+  }
+
+  async watchTick(): Promise<void> {
+    if (this.connectionGone()) {
       log.info("Ardia closed the connection; this daemon ends");
       return;
     }
-    if (browser === null && this.state.instance !== null && this.pending === 0) {
+    if (this.state.browser === null && this.state.instance !== null && this.pending === 0) {
       let instance: string | null;
       try {
         instance = await this.resolveInstance();
@@ -730,7 +740,7 @@ export class Daemon {
     if (!asJson && metrics !== undefined) err = bareTimeNote(metrics.bareTimes) + err;
     const rawCmd = Array.isArray(request["argv"]) && request["argv"].length > 0 ? String(request["argv"][0]) : "";
     const argv0 = rawCmd !== "" ? canonical(rawCmd) : "";
-    if (isThin && !request["busy_elsewhere"]) {
+    if (isThin && !request["busy_elsewhere"] && !request["not_started"]) {
       let showedRemedy = false;
       if (code !== 0) {
         const shaped = new Map<string, Value>([["exit", BigInt(code)], ["out", out], ["err", err]]);
@@ -775,7 +785,8 @@ export class Daemon {
     if (extra.metrics) fields.push(["metrics", new Map([...extra.metrics].map(([key, value]): [string, Value] => [key, typeof value === "number" ? BigInt(value) : value]))]);
     if (extra.code) fields.push(["code", extra.code]);
     if (extra.failed_step_command) fields.push(["failed_step_command", extra.failed_step_command]);
-    if (request["busy_elsewhere"]) fields.push(["busy_elsewhere", true]);
+    if (request["not_started"]) fields.push(["not_started", true]);
+    if (request["busy_elsewhere"] || (request["not_started"] && isThin)) fields.push(["busy_elsewhere", true]);
     if (metrics?.display && metrics.display.length > 0) fields.push(["display", pyValue(metrics.display)]);
     if (requestOptions["include_active_tab"]) {
       const activeTab = activeTabField(this.state);
@@ -1109,6 +1120,7 @@ export class Daemon {
         return;
       }
       if (tail.length > 0) return;
+      if (this.connectionGone() && !asksToClose(request)) this.arrivedTooLate.add(request);
       socket.resume();
       const thinReqId = typeof request["thin_req_id"] === "string" && request["thin_req_id"] !== "" ? request["thin_req_id"] : null;
       if (thinReqId !== null) {
@@ -1119,8 +1131,8 @@ export class Daemon {
       const reservation: Admitted = { bytes: 0, release: () => {} };
       try {
         const execute = (async () => {
-          const lane = this.producerLane(request);
-          await this.responses.until(() => this.enterDaemonProducer(lane), stop.signal, outbound);
+          const lane = this.arrivedTooLate.has(request) ? null : this.producerLane(request);
+          if (lane !== null) await this.responses.until(() => this.enterDaemonProducer(lane), stop.signal, outbound);
           try {
             if (stop.signal.aborted) throw new Cancelled();
             return await this.encodeRequest(request, stop, null, () => socket.destroyed || socket.writableEnded, async (bytes) => {
@@ -1128,7 +1140,7 @@ export class Daemon {
               reservation.bytes = bytes;
             });
           } finally {
-            this.leaveDaemonProducer(lane);
+            if (lane !== null) this.leaveDaemonProducer(lane);
           }
         })();
         const settled = execute.catch(() => undefined);
@@ -1176,6 +1188,13 @@ export class Daemon {
     const ctx = new Ctx(this.state, options, cwd, record(request["env"]), typeof request["stdin"] === "string" ? request["stdin"] : null, name);
     if (options["no_auto_dialog"]) this.state.autoDialog = false;
     if (options["pin_tab"] !== undefined && options["pin_tab"] !== null) this.state.pinTab = Boolean(options["pin_tab"]);
+    if (this.arrivedTooLate.has(request)) {
+      request["not_started"] = true;
+      this.dropSocket();
+      this.stopNow();
+      return render(options, null, new ConnectionLost(), name);
+    }
+    if (name !== "close" && this.state.lost) return render(options, null, new ConnectionLost(), name);
     if (this.stopping) return this.refuseClosing(options, name);
     const words = argv.slice(1);
     if (name !== "close" && request["beside_if_busy"] && (this.lock.exclusive || this.lock.holds(SESSION_LANE))) {
@@ -1206,8 +1225,8 @@ export class Daemon {
     let closeAfter = false;
     try {
       if (signal?.aborted) throw new Cancelled();
-      if (this.stopping || this.closing) return this.refuseClosing(options, name);
       if (this.state.lost) return render(options, null, new ConnectionLost(), name);
+      if (this.stopping || this.closing) return this.refuseClosing(options, name);
       const limit = commandLimit(name, words, ctx.timeout);
       if (!primary) return await this.withinLimit(limit, options, name, () => this.answer(ctx, name, words, options));
       this.state.notice = null;
@@ -1240,7 +1259,6 @@ export class Daemon {
   private async executeRead(ctx: Ctx, name: string, words: string[], options: Options): Promise<Answer> {
     flag("scheduler_read_lane", true);
     if (this.stopping || this.closing) return this.refuseClosing(options, name);
-    if (this.state.lost) return render(options, null, new ConnectionLost(), name);
     const limit = commandLimit(name, words, ctx.timeout);
     return this.lock.read(() => this.withinLimit(limit, options, name, () => this.answer(ctx, name, words, options)));
   }

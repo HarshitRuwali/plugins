@@ -83,11 +83,16 @@ async function openIfLive(root: string, key: string): Promise<Link | null> {
 type Start = { root: string; key: string; config: JsonObject; call: Call; signal?: AbortSignal | null };
 
 async function ensureSession(start: Start): Promise<Link> {
-  const live = await openIfLive(start.root, start.key);
-  if (live !== null) return live;
-  if (start.signal?.aborted) throw unreachable("the ardia browse daemon start was cancelled");
   const dir = openBrowseDir(start.root);
   try {
+    const deadline = performance.now() + CONNECT_WAIT_MS;
+    for (;;) {
+      const live = await openIfLive(start.root, start.key);
+      if (live !== null) return live;
+      if (start.signal?.aborted) throw unreachable("the ardia browse daemon start was cancelled");
+      if (!lockHeld(`${start.key}.lock`, dir.fd) || performance.now() > deadline) break;
+      await claimWait(start.signal ?? undefined);
+    }
     const started = performance.now();
     const link = await awaitDaemon(dir.fd, start.key, spawnDaemon(dir.fd, start.key, start.config, process.execPath), () => openIfLive(start.root, start.key), undefined, start.signal ?? null);
     start.call.metrics.set("daemon_spawned", true);
@@ -164,6 +169,12 @@ async function ask(socket: Link, payload: JsonObject, rest: string[], timeout: V
   return answer;
 }
 
+async function send(start: Start, payload: JsonObject, rest: string[], timeout: Value, patient = false, built?: Buffer | PythonCrash): Promise<JsonObject> {
+  const answer = await ask(await ensureSession(start), payload, rest, timeout, start.call, patient, built);
+  if (answer.get("not_started") !== true) return answer;
+  return ask(await ensureSession(start), payload, rest, timeout, start.call, patient, built);
+}
+
 type Beside = { root: string; namespace: string; keySource: string; session: string; timeout: Value; config: JsonObject };
 
 async function readBeside(payload: JsonObject, rest: string[], beside: Beside, call: Call): Promise<JsonObject> {
@@ -173,20 +184,19 @@ async function readBeside(payload: JsonObject, rest: string[], beside: Beside, c
   config.set("session", name);
   config.set("key", key);
   config.set("owner", sessionOwner(beside.namespace, beside.keySource, name, process.env.ARDIA_BROWSE_FOR_PLUGIN === "1"));
-  let socket: Link;
-  try {
-    socket = await ensureSession({ root: beside.root, key, config, call });
-  } catch (error) {
-    if (!(error instanceof NoDaemon)) throw error;
-    throw unreachable("the ardia browse daemon asked to run this beside a busy session, and that session's side daemon isn't running");
-  }
   const options = new Map(payload.get("options") as JsonObject);
   options.set("_session", name);
   const request: JsonObject = new Map(payload);
   request.set("options", options);
   request.delete("beside_if_busy");
   request.set("patient_queue", true);
-  const answer = await ask(socket, request, rest, beside.timeout, call, true);
+  let answer: JsonObject;
+  try {
+    answer = await send({ root: beside.root, key, config, call }, request, rest, beside.timeout, true);
+  } catch (error) {
+    if (!(error instanceof NoDaemon)) throw error;
+    throw unreachable("the ardia browse daemon asked to run this beside a busy session, and that session's side daemon isn't running");
+  }
   const metrics = answer.get("metrics");
   if (metrics === undefined) answer.set("metrics", new Map([["read_beside_busy", true]]));
   else if (metrics instanceof Map) metrics.set("read_beside_busy", true);
@@ -462,8 +472,7 @@ export async function roundTrip(found: Found, rest: string[], secrets: Secrets, 
     ["for_plugin", process.env.ARDIA_BROWSE_FOR_PLUGIN === "1"],
     ["owner", sessionOwner(namespace, keySource, session, process.env.ARDIA_BROWSE_FOR_PLUGIN === "1")],
   ]);
-  const socket = await ensureSession({ root, key, config, call });
-  let answer = await ask(socket, payload, rest, timeout, call, false, line);
+  let answer = await send({ root, key, config, call }, payload, rest, timeout, false, line);
   if (pyTruthy(answer.get("busy_elsewhere"))) answer = await readBeside(payload, rest, { root, namespace, keySource, session, timeout, config }, call);
   return withNotice(answer);
 }
