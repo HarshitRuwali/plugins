@@ -388,6 +388,9 @@ mouse position, so a humanized path starts where the last one ended. `ardia brow
   cancels them) before it touches the browser. Every answer is sanitized (registered tokens and any `token=` query
   are masked in each JSON field and in the text) before it's written, and the daemon refuses to send an answer over
   256 MB.
+- A command that reaches a daemon whose connection to Ardia is already gone doesn't run there: the daemon answers
+  `not_started` and ends, and the client waits for its lock and sends the command once to a new daemon. A command that
+  was running or waiting when the connection broke gets `connection_lost` and is never sent again.
 - While disconnected the daemon watches `ArdiaControl.json` every 2 s and exits when it disappears or names another
   instance. It also exits after `--idle-timeout`/`AGENT_BROWSER_IDLE_TIMEOUT_MS` (default 1 h) without commands, and
   on `close`. It takes a lease on its CLI version like `ardia` does.
