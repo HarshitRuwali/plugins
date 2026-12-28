@@ -351,7 +351,7 @@ function connectSocket(path: string, timeout: number, stopped?: AbortSignal): Pr
       socket.destroy();
       if (hungUp(error)) reject(new Full());
       else if (errno === ENOENT) reject(new Unreachable(NOT_REACHABLE, false, "missing"));
-      else reject(errno === ECONNREFUSED ? new Unreachable(NOT_REACHABLE, false, "refused") : unreachable(`${name}: ${strerror(errno)}`));
+      else reject(errno === ECONNREFUSED ? new Unreachable(`${NOT_REACHABLE} (nothing accepts on ${path})`, false, "refused") : unreachable(`${name}: ${strerror(errno)}`));
     });
   });
 }

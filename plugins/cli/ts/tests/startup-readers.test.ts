@@ -563,6 +563,32 @@ test("asking again for Ardia's DevTools connection spends one time limit, not a 
   expect(left.at(-1)).toBeGreaterThan(0);
 });
 
+test.skipIf(NOT_LINUX)("with a pid it can't signal, ardia browse names the socket that refuses, not the missing one", async () => {
+  const root = folder(installedDataDir());
+  const file = path.join(root, "ArdiaControl.json");
+  writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", token: "t".repeat(32), pid: process.pid }), { mode: 0o600 });
+  const denied = () => {
+    throw Object.assign(new Error("EPERM"), { code: "EPERM", errno: -1 });
+  };
+  const candidates = announcePaths(file);
+  expect(candidates.length).toBe(2);
+  const said = async () => messageOf(await fromControl(file, null, undefined, denied).catch((error: unknown) => error));
+  expect(await said()).toContain(`there's no ${candidates[0]}`);
+  for (const refusing of candidates) {
+    folder(path.dirname(refusing));
+    await refusingSocket(refusing);
+    expect(await said()).toContain(`nothing accepts on ${refusing}`);
+    rmSync(refusing);
+  }
+});
+
+test("a hook names the socket that refuses, in either order", async () => {
+  const refusing = path.join(t.data, "ArdiaControl.sock");
+  const missing = path.join(t.root, "ArdiaControl.sock");
+  await refusingSocket(refusing);
+  for (const files of [[missing, refusing], [refusing, missing]] as const) expect(await failing(stream(files, watching(false)))).toContain(`nothing accepts on ${refusing}`);
+});
+
 test("ardia browse stops asking for the DevTools connection after 2 s, also when a retry would start just past them", async () => {
   let asked = 0;
   const refuse = async () => {
