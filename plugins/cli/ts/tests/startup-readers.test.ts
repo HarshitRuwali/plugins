@@ -539,6 +539,38 @@ test("asking again for Ardia's DevTools connection spends one time limit, not a 
   expect(left.at(-1)).toBeGreaterThan(0);
 });
 
+test("ardia browse stops asking for the DevTools connection after 2 s, also when a retry would start just past them", async () => {
+  let asked = 0;
+  const refuse = async () => {
+    asked += 1;
+    if (asked === 2) await new Promise((settle) => setTimeout(settle, 1850));
+    throw new ControlRefused("failed", "The DevTools token connection isn't running.");
+  };
+  expect(await failing(onceDevToolsRun(refuse, 30, null))).toContain("isn't running");
+  expect(asked).toBe(2);
+});
+
+test.skipIf(process.getuid?.() === 0)("a connection that broke never leads to the saved token, even if the socket's folder is closed off meanwhile", async () => {
+  const root = path.join(t.root, "elsewhere");
+  const file = controlFilePath(folder(root), undefined, true);
+  folder(path.dirname(file));
+  writeFileSync(file, JSON.stringify({ port: 9, browser: "/devtools/browser/x", token: "t".repeat(32), pid: process.pid }), { mode: 0o600 });
+  const outer = path.dirname(announcePaths(file, undefined, root)[0]);
+  const closedOff = (error: Error) => async () => {
+    chmodSync(outer, 0);
+    throw error;
+  };
+  const outcome = async (error: Error) => {
+    try {
+      return await fromControl(file, null, closedOff(error), undefined, root).then(() => "the saved token", messageOf);
+    } finally {
+      chmodSync(outer, 0o700);
+    }
+  };
+  expect(await outcome(new SocketFull(true))).toContain("Too many programs are connected to Ardia");
+  expect(await outcome(new NotConnected("the control socket isn't there"))).toBe("the saved token");
+});
+
 test("a control file whose pid now belongs to someone else counts as not open yet", async () => {
   controlFile(t.data);
   const denied = () => {

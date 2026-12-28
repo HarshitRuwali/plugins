@@ -347,6 +347,10 @@ function neverConnected(error: unknown): boolean {
   return error instanceof NotConnected && !(error instanceof SocketFull && error.afterBreak);
 }
 
+function saysOnlyNotConnected(error: unknown): boolean {
+  return error instanceof NotConnected && !(error instanceof SocketFull || error instanceof OtherInstance);
+}
+
 function passedOver(error: unknown): boolean {
   return neverConnected(error) || error instanceof UnsafeSocket;
 }
@@ -376,7 +380,7 @@ export async function fromControl(
           used.socket = candidate;
           return granted;
         } catch (thrown) {
-          const error = thrown instanceof NotConnected && socketDenied(candidate) ? new NotConnected(`${candidate}: permission denied; a sandbox or the folder's permissions may be blocking it`) : thrown;
+          const error = saysOnlyNotConnected(thrown) && socketDenied(candidate) ? new NotConnected(`${candidate}: permission denied; a sandbox or the folder's permissions may be blocking it`) : thrown;
           if (error instanceof OtherInstance) others.add(candidate);
           else if (error instanceof UnsafeSocket) used.unsafe ??= error;
           else if (!(error instanceof NotConnected)) used.socket = candidate;

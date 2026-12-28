@@ -430,7 +430,7 @@ export async function onceDevToolsRun<T>(ask: (timeout: number) => Promise<T>, t
       giveUp ??= Math.min(deadline - DEVTOOLS_RETRY_MS, performance.now() + DEVTOOLS_WAIT_MS);
       if (!(error instanceof ControlRefused) || error.message !== DEVTOOLS_NOT_UP || performance.now() >= giveUp) throw error;
       await sleep(DEVTOOLS_RETRY_MS / 1000, signal);
-      if (performance.now() >= deadline) throw error;
+      if (performance.now() >= giveUp) throw error;
     }
   }
 }
