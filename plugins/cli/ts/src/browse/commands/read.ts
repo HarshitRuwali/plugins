@@ -1,6 +1,7 @@
 import { BrowseError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { hydration } from "../act/react.ts";
+import { arriving } from "../changes/observe.ts";
 import { capturePng, comparison, diffScreenshot } from "../media/commands.ts";
 import { take } from "../snapshot/take.ts";
 import type { Element, Page } from "../state/page.ts";
@@ -315,7 +316,9 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
     const shots: Uint8Array[] = [];
     const texts: string[] = [];
     for (const url of positional.slice(0, 2)) {
-      await navigate(ctx, page, normalizeUrl(url), (options["wait_until"] as string | undefined) || "load");
+      const until = options["wait_until"] as string | undefined;
+      const open = () => navigate(ctx, page, normalizeUrl(url), until || "load");
+      await (until ? open() : arriving(ctx, page, open));
       const [text] = await take(ctx.state, page, {
         compact: Boolean(options["compact"]),
         depth: options["depth"] ? intArg(options["depth"] as string) : null,

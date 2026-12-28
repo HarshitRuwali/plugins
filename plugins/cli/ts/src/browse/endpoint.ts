@@ -7,7 +7,7 @@ import { codeOf, errnoOf, LINUX, uid } from "../paths.ts";
 import { addSecret, redact } from "../redact.ts";
 import { connectAt, peerPid, peerUid, socketInfoAt, strerror } from "../libc.ts";
 import { announcePath, announcePaths, SOCKET_FILE } from "./daemon/announce.ts";
-import { ControlRefused, controlGrant, MethodUnknown, NotConnected, OtherInstance, releaseControlGrant, socketDenied, socketProblem, UnsafeSocket } from "./state/apptabs.ts";
+import { ControlRefused, controlGrant, MethodUnknown, NotConnected, OtherInstance, releaseControlGrant, socketDenied, SocketFull, socketProblem, UnsafeSocket } from "./state/apptabs.ts";
 import { closeFd, readFdUpTo } from "./paths.ts";
 import { Cancelled, checkCancelled, currentSignal } from "./cdp/cancel.ts";
 import { CONTROL_FILE, controlFilePath, firstAccepting } from "../socket-folder.ts";
@@ -343,8 +343,12 @@ function grantedEndpoint(answer: unknown): { port: bigint; token: string; genera
   return { port, token, generation };
 }
 
+function neverConnected(error: unknown): boolean {
+  return error instanceof NotConnected && !(error instanceof SocketFull && error.afterBreak);
+}
+
 function passedOver(error: unknown): boolean {
-  return error instanceof NotConnected || error instanceof UnsafeSocket;
+  return neverConnected(error) || error instanceof UnsafeSocket;
 }
 
 export async function fromControl(
@@ -388,13 +392,14 @@ export async function fromControl(
     const error = thrown instanceof NotConnected && used.unsafe !== null ? used.unsafe : thrown;
     if (error instanceof Cancelled) throw error;
     if (!(error instanceof ControlRefused)) throw error;
-    if (error instanceof MethodUnknown || (error instanceof NotConnected && record.token !== null)) {
+    if (error instanceof MethodUnknown || (neverConnected(error) && record.token !== null)) {
       if (record.token === null) throw new EndpointError(`${NOT_REACHABLE} (${record.label} has no valid token)`);
       return endpointOf(record, record.port, record.token, used.socket ?? candidates.find((candidate) => !others.has(candidate)) ?? null);
     }
     if (error instanceof NotConnected && absent.size === candidates.length) {
       throw new ControlMissing(`${missingControl(SOCKET_FILE, seen())} (${redact(error.message)})`);
     }
+    if (error instanceof SocketFull) throw new EndpointError(error.message);
     if (passedOver(error) && absent.size + unaccepted > 0) throw new ControlMissing(`${NOT_REACHABLE} (${redact(error.message)})`);
     if (error.code === "refused") throw new EndpointError(`Ardia didn't let this program control it (${redact(error.message)})`);
     throw new EndpointError(`${NOT_REACHABLE} (${redact(error.message)})`);

@@ -1,4 +1,5 @@
 {
+ "divergences": ["arrival-network"],
  "source": "tests/test_browse_read.py ReadNavigationInChrome.test_filters_and_numbered_pages_stay",
  "window": [
   1200,

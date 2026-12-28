@@ -12,6 +12,8 @@ setDefaultTimeout(90_000);
 const CHROME = process.env["ARDIA_M3_CHROME"];
 const PORT = Number(process.env["ARDIA_M3_PORT_BASE"] ?? "9400") + 12;
 
+const FIXTURES = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "fixtures", "browse");
+
 const OUTER = (style: string) => `<!doctype html><meta charset="utf-8"><title>Frames</title>
 <style>body{margin:0;font:16px sans-serif} .spacer{height:1400px;background:linear-gradient(#eee,#ccc)} iframe{border:0;width:600px;height:300px;margin-left:120px;display:block} ${style}</style>
 <div class="spacer">top</div><iframe id="outer" src="/inner.html"></iframe><div class="veil"></div><div class="spacer">bottom</div>`;
@@ -70,7 +72,8 @@ describe.skipIf(!CHROME)("clicks inside same-origin frames land where the frame 
     server = http.createServer((request, response) => {
       const name = (request.url ?? "/").split("?")[0] as string;
       const layout = name.startsWith("/outer-") ? LAYOUTS[name.slice("/outer-".length, -".html".length)] : undefined;
-      const body = layout !== undefined ? OUTER(layout) : name === "/inner.html" ? INNER : name === "/nested.html" ? NESTED : null;
+      const file = /^\/pseudoframe(-app|-tool)?\.html$/u.test(name) ? fs.readFileSync(path.join(FIXTURES, name), "utf8") : null;
+      const body = file !== null ? file : layout !== undefined ? OUTER(layout) : name === "/inner.html" ? INNER : name === "/nested.html" ? NESTED : null;
       response.writeHead(body === null ? 404 : 200, { "content-type": "text/html; charset=utf-8" });
       response.end(body ?? "");
     });
@@ -94,6 +97,24 @@ describe.skipIf(!CHROME)("clicks inside same-origin frames land where the frame 
     }
     server?.close();
     if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("a frame ref takes the click where CSS draws its icon, and another element's drawing is named as the cover", async () => {
+    expect((await browse("open", `${site}/pseudoframe.html`)).status).toBe(0);
+    const refs = (await browse("snapshot", "-i")).out;
+    const click = (name: string) => browse("click", `@${new RegExp(`button "${name}"[^\\n]*?(f\\d+e\\d+)`, "u").exec(refs)?.[1]}`, "--no-changes");
+    for (const [name, id] of [["Star", "star"], ["Sheet", "sheet"], ["Child", "child"]] as const) {
+      const clicked = await click(name);
+      expect(clicked.err).toBe("");
+      expect(clicked.status).toBe(0);
+      for (const frame of ["main", "#app", "#tool"]) await browse("frame", frame);
+      expect((await browse("get", "text", "#result")).out.trim()).toBe(id);
+      await browse("frame", "main");
+    }
+    const covered = await click("Under");
+    expect(covered.status).toBe(1);
+    expect(covered.out + covered.err).toContain("covered by");
+    expect(covered.out + covered.err).toContain("Veil");
   });
 
   for (const layout of Object.keys(LAYOUTS)) {

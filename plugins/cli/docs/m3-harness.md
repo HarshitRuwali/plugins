@@ -169,7 +169,7 @@ replays in any block.
 recorded, with the recorded form, the current one, why, and its ardia#2812 row or decision. `world-handle`,
 `oopif-auto-attach`, `temp-tab-marker` and `shadow-pierce` always apply; the rest (`busy-probe-isolated`,
 `console-detectable`, `eval-isolated`, `script-isolated`, `permission-overrides`, `error-remedy`, `json-error-code`, `open-moved-tab`,
-`editing-commands`) only when a scenario names them in `divergences`, and `busy-probe-isolated` also in a `drop` or
+`editing-commands`, `arrival-network`) only when a scenario names them in `divergences`, and `busy-probe-isolated` also in a `drop` or
 `stop` fault run. An unknown name fails the run.
 
 ## Replay

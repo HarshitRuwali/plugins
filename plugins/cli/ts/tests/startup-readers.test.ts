@@ -13,7 +13,7 @@ import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
 import { type StartupWatch, STARTUP_GRACE, SYSTEM_WATCH } from "../src/startup.ts";
 import { announcePaths } from "../src/browse/daemon/announce.ts";
-import { controlGrant, ControlRefused, NotConnected, onceDevToolsRun, releaseControlGrant, UnsafeSocket } from "../src/browse/state/apptabs.ts";
+import { controlGrant, ControlRefused, NotConnected, onceDevToolsRun, releaseControlGrant, SocketFull, UnsafeSocket } from "../src/browse/state/apptabs.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia } from "./fake-ardia.ts";
 import { scratch } from "./m3/daemon-helpers.ts";
@@ -272,6 +272,10 @@ test.skipIf(NOT_LINUX)("ardia browse waits for a socket that may still open besi
       expect(waited).toBeInstanceOf(ControlMissing);
       expect(messageOf(waited)).toContain("isn't a socket the user owns");
     }
+    const full = (candidate: string) => Promise.reject(candidate === denied ? new SocketFull() : new NotConnected("the control socket isn't there"));
+    const turnedAway = await fromControl(file, null, full).catch((error: unknown) => error);
+    expect(turnedAway).not.toBeInstanceOf(ControlMissing);
+    expect(messageOf(turnedAway)).toMatch(/^Too many programs are connected to Ardia/u);
     expect(await fromControl(file, null, () => Promise.reject(new UnsafeSocket())).catch((error: unknown) => error)).not.toBeInstanceOf(ControlMissing);
     rmSync(denied);
   }

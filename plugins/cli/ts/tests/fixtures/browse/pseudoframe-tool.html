@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tool</title>
+<style>
+  body { margin: 0; font: 16px sans-serif }
+  button { display: block; position: relative; width: 120px; height: 40px; margin: 10px }
+  #star::before { content: "★"; font-size: 30px }
+  #sheet::after { content: ""; position: absolute; inset: 0 }
+  #child span::before { content: "★"; font-size: 30px }
+  #under { margin-bottom: 0 }
+  #veil { height: 0; position: relative }
+  #veil::before { content: ""; position: absolute; left: 0; top: -40px; width: 300px; height: 40px; background: #eee }
+</style>
+<button id="star" aria-label="Star"></button>
+<button id="sheet">Sheet</button>
+<button id="child" aria-label="Child"><span></span></button>
+<button id="under">Under</button>
+<div id="veil" role="note" aria-label="Veil"></div>
+<p id="result">none</p>
+<script>
+  for (const button of document.querySelectorAll("button")) button.addEventListener("click", () => { document.getElementById("result").textContent = button.id; });
+</script>

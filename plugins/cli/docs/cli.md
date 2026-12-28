@@ -332,6 +332,9 @@ mouse position, so a humanized path starts where the last one ended. `ardia brow
   re-checks `ArdiaControl.json` (or `/json/version`) and refuses, ending the session, if the browser instance
   (`pid:generation:browser path`, or the browser WebSocket path) changed. Admission and the idle check run on one
   event loop under the command lock, so a disconnect never races a command.
+  Before it asks for a new DevTools token it closes the control connection of the last one, so a session never waits for
+  a slot it holds itself. If every slot is taken it tries again for up to 2 s, and a connection that breaks before the
+  token arrives is opened once more (`controlGrant`).
 - **Connection loss is terminal.** When Ardia closes the connection itself (Stop, control turned off, Ardia quit),
   the session ends: queued commands fail, nothing reconnects and nothing is replayed. The CDP link (`cdp/link.ts`) opens once
   and never reconnects, with a 256 MB `max_size`; a message over it closes the connection (1009). A link found dead when a command
@@ -958,7 +961,11 @@ POST http://127.0.0.1:8792/api/events → 200
   than the new rows' names (a form dialog) it's left out. Cut text ends with `… more: read -s <css>`; after a
   navigation the `+` list gets what's left of about 5,400 characters and the removed nodes of the last view are a
   count. Values of password fields never show. `open <url>` reports the page it lands on the same way, as a click
-  that navigates does (not inside `script`, where `goto` stays light).
+  that navigates does (not inside `script`, where `goto` prints no report).
+  Every command that loads a page (`open`, `goto`, `tab new`, `withTab` and the other tab helpers, `window new`,
+  `back`, `forward`, `reload`, `a11y <url>`, `diff url`) returns once the page has loaded and the requests it already
+  started are answered, by the rules under **Network writes** and at most 1.5 s after the load, with the shorter quiet
+  window a script's actions use. A request the page starts later still needs `wait`. `--no-changes` returns at load.
 - **URL and title** of the session's tab, when they changed. The URLs keep their path and query, but the values of
   keys that look like credentials (`code`, `token`, `pass`, `secret`, `key`, `sig`, `auth`, `session`, `state`,
   `nonce`, …) and a fragment holding `=` become `…`.
@@ -2494,7 +2501,8 @@ CLI read the file again once, then refuse.
   Windows, which don't list the method), or when `connect()` itself fails (no socket, refused, or a sandbox's EACCES or
   EPERM: `not_connected`) and the file still holds a token.
 - **Never once connected:** a stream that ends before the reply (an approval revoked or expired, or control turned off
-  while waiting), a timeout or a bad reply never falls back. The socket has had its say by then.
+  while waiting), a timeout or a bad reply never falls back. The socket has had its say by then. That holds when the
+  second try after a broken connection (`controlGrant`) can't connect or finds every connection taken.
 - **No fallback:** a refusal (`{"id": null, "error": {"code": "refused"}}`, the socket turning the program away) and any
   other error stop there, with the reason.
 - **Timeout:** the call waits up to 70 s, longer than the approval prompt's own 60 s, so a prompt nobody answers

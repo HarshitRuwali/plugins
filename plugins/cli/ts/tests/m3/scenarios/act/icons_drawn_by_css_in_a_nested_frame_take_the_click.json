@@ -1,0 +1,15 @@
+{
+ "steps": [
+  {"argv": ["open", "{fixture}/pseudoframe.html", "--no-changes"], "session": "icons"},
+  {"argv": ["frame", "#app"], "session": "icons"},
+  {"argv": ["frame", "#tool"], "session": "icons"},
+  {"argv": ["click", "#star", "--no-changes"], "session": "icons"},
+  {"argv": ["get", "text", "#result"], "session": "icons"},
+  {"argv": ["click", "#sheet", "--no-changes"], "session": "icons"},
+  {"argv": ["get", "text", "#result"], "session": "icons"},
+  {"argv": ["click", "#child", "--no-changes"], "session": "icons"},
+  {"argv": ["get", "text", "#result"], "session": "icons"},
+  {"argv": ["click", "#under", "--no-changes"], "session": "icons"},
+  {"argv": ["get", "text", "#result"], "session": "icons"}
+ ]
+}

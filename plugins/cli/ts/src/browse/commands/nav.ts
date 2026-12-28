@@ -1,3 +1,4 @@
+import { arriving } from "../changes/observe.ts";
 import { BrowseError, ConnectionLost } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { type Page } from "../state/page.ts";
@@ -51,6 +52,11 @@ export async function cmdHistory(ctx: Ctx, _argv: string[]): Promise<Result> {
   const borrowed = borrowedTab(ctx.state) === page.targetId ? page.targetId : null;
   const ours = borrowed !== null && (step < 0 ? borrowedDepth(ctx.state, borrowed) > 0 : borrowedAhead(ctx.state, borrowed) > 0);
   if (!ours) refuseOnBorrowed(ctx, page, `go ${ctx.command} in`);
+  await arriving(ctx, page, () => stepHistory(ctx, page, step, borrowed));
+  return new Result({ url: page.url }, page.url);
+}
+
+async function stepHistory(ctx: Ctx, page: Page, step: number, borrowed: string | null): Promise<void> {
   const history = await page.send("Page.getNavigationHistory");
   const index = typeof history["currentIndex"] === "number" ? history["currentIndex"] : 0;
   const entries = Array.isArray(history["entries"]) ? history["entries"] : [];
@@ -59,9 +65,7 @@ export async function cmdHistory(ctx: Ctx, _argv: string[]): Promise<Result> {
     trailBefore = historyFrom(history);
     if (!borrowedStepAllowed(ctx.state, borrowed, step, trailBefore) || !(0 <= index + step && index + step < entries.length)) refuseOnBorrowed(ctx, page, `go ${ctx.command} in`);
   }
-  if (!(0 <= index + step && index + step < entries.length) || (index + step === 0 && entryUrl(entries[0]) === "about:blank" && ctx.state.opened.has(page.targetId))) {
-    return new Result({ url: page.url }, page.url);
-  }
+  if (!(0 <= index + step && index + step < entries.length) || (index + step === 0 && entryUrl(entries[0]) === "about:blank" && ctx.state.opened.has(page.targetId))) return;
   const before = page.navigations;
   const beforeLoader = page.loader(page.mainFrame);
   const beforeUrl = page.url;
@@ -89,7 +93,6 @@ export async function cmdHistory(ctx: Ctx, _argv: string[]): Promise<Result> {
   if (borrowed !== null && trailBefore !== null) noteBorrowedStep(ctx.state, borrowed, step, trailBefore);
   await page.refreshFrames();
   if (page.navigations !== before || page.loader(page.mainFrame) !== beforeLoader) clearMissingFrame(ctx.state, page);
-  return new Result({ url: page.url }, page.url);
 }
 
 function settled(page: Page, before: number): boolean {
@@ -118,8 +121,10 @@ export async function cmdReload(ctx: Ctx, _argv: string[]): Promise<Result> {
   const before = page.navigations;
   const beforeLoader = page.loader(page.mainFrame);
   try {
-    await page.send("Page.reload", {});
-    await waitPageEvents(page, NAV_EVENTS, () => settled(page, before), ctx.timeout, 0.05, "the reload", (m, p) => isMainNavEvent(page, m, p));
+    await arriving(ctx, page, async () => {
+      await page.send("Page.reload", {});
+      await waitPageEvents(page, NAV_EVENTS, () => settled(page, before), ctx.timeout, 0.05, "the reload", (m, p) => isMainNavEvent(page, m, p));
+    });
   } catch (error) {
     await clearMissingFrameAfterError(ctx.state, page, before, beforeLoader, error);
     throw error;

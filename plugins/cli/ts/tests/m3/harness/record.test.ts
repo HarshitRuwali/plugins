@@ -271,6 +271,26 @@ describe("a TypeScript recording replays literally", () => {
     expect(sent[1]?.text).toContain('"objectId":"-9.1.2"');
   });
 
+  test("a recording without a network watch answers its first one, and a second on the same session still fails", () => {
+    const failures: string[] = [];
+    const sent: string[] = [];
+    const replay = new ReplayConn([{ k: "mark", t: 0, step: 0 }], {
+      batch: (work) => work(),
+      send: (text) => sent.push(text),
+      close: () => {},
+      note: () => {},
+      fail: (report) => failures.push(report),
+    }, { lookahead: 8, repeats: () => false }, undefined, undefined, false, true);
+    replay.start();
+    const watch = (id: number, sessionId: string) => replay.request(JSON.stringify({ id, method: "Network.enable", params: { maxTotalBufferSize: 1048576, maxResourceBufferSize: 1048576 }, sessionId }));
+    watch(1, "S1");
+    watch(2, "S2");
+    expect(failures).toEqual([]);
+    expect(sent.map((text) => (JSON.parse(text) as Sent).id)).toEqual([1, 2]);
+    watch(3, "S1");
+    expect(failures).toHaveLength(1);
+  });
+
   test("a Python recording still gets the shims for what Python never sent", () => {
     const { notes, remaining } = conversation(false);
     expect(notes).toContain("synthesized");

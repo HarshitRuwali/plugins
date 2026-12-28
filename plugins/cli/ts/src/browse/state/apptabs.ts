@@ -445,6 +445,33 @@ export async function controlGrant(
   servedBy: number | null = null,
 ): Promise<unknown> {
   if (signal?.aborted) throw new Cancelled();
+  releaseControlGrant(file, caller, method);
+  const ask = (left: number) => controlGrantOnce(file, caller, method, params, left, signal, servedBy);
+  const deadline = performance.now() + timeout * 1000;
+  const giveUp = performance.now() + FULL_WAIT_MS;
+  try {
+    return await whenFree(timeout, signal, ask, giveUp);
+  } catch (error) {
+    if (!(error instanceof ControlRefused) || error.code !== "unreachable" || signal?.aborted) throw error;
+    try {
+      return await whenFree((deadline - performance.now()) / 1000, signal, ask, giveUp);
+    } catch (again) {
+      if (again instanceof SocketFull) throw new SocketFull(true);
+      throw again instanceof NotConnected ? error : again;
+    }
+  }
+}
+
+async function controlGrantOnce(
+  file: string,
+  caller: Caller | null,
+  method: string,
+  params: Record<string, unknown> | null,
+  timeout: number,
+  signal: AbortSignal | null,
+  servedBy: number | null,
+): Promise<unknown> {
+  if (signal?.aborted) throw new Cancelled();
   const stat = socketStat(file);
   if (stat === "missing") throw new NotConnected("the control socket isn't there");
   if (stat === "unsafe") throw new UnsafeSocket();
@@ -541,7 +568,7 @@ export class UnsafeSocket extends ControlRefused {
 export class OtherInstance extends NotConnected {}
 
 export class SocketFull extends NotConnected {
-  constructor() {
+  constructor(readonly afterBreak = false) {
     super(SOCKET_FULL);
   }
 }
@@ -600,11 +627,15 @@ export async function controlCall(
   timeout: number,
   signal: AbortSignal | null = currentSignal(),
 ): Promise<unknown> {
+  return whenFree(timeout, signal, (left) => controlCallOnce(file, caller, method, params, left, signal));
+}
+
+async function whenFree(timeout: number, signal: AbortSignal | null, attempt: (left: number) => Promise<unknown>, until = performance.now() + FULL_WAIT_MS): Promise<unknown> {
   const deadline = performance.now() + timeout * 1000;
-  const giveUp = Math.min(deadline, performance.now() + FULL_WAIT_MS);
+  const giveUp = Math.min(deadline, until);
   for (;;) {
     try {
-      return await controlCallOnce(file, caller, method, params, (deadline - performance.now()) / 1000, signal);
+      return await attempt((deadline - performance.now()) / 1000);
     } catch (error) {
       if (!(error instanceof SocketFull) || signal?.aborted || performance.now() + FULL_RETRY_MS >= giveUp) throw error;
     }
