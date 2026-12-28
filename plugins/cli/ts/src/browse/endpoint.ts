@@ -364,17 +364,17 @@ export async function fromControl(
       passedOver,
     );
   } catch (thrown) {
-    const error = thrown instanceof NotConnected && used.unsafe !== null ? used.unsafe : thrown;
+    const error = neverConnected(thrown) && used.unsafe !== null ? used.unsafe : thrown;
     if (error instanceof Cancelled) throw error;
     if (!(error instanceof ControlRefused)) throw error;
     if (error instanceof MethodUnknown || (neverConnected(error) && record.token !== null)) {
       if (record.token === null) throw new EndpointError(`${NOT_REACHABLE} (${record.label} has no valid token)`);
       return endpointOf(record, record.port, record.token, used.socket ?? candidates.find((candidate) => !others.has(candidate)) ?? null);
     }
+    if (error instanceof SocketFull) throw new EndpointError(error.message);
     if (error instanceof NotConnected && candidates.every((candidate) => socketProblem(candidate) === "missing")) {
       throw new ControlMissing(`${missingControl(SOCKET_FILE, seen())} (${redact(error.message)})`);
     }
-    if (error instanceof SocketFull) throw new EndpointError(error.message);
     if (error.code === "refused") throw new EndpointError(`Ardia didn't let this program control it (${redact(error.message)})`);
     throw new EndpointError(`${NOT_REACHABLE} (${redact(error.message)})`);
   }

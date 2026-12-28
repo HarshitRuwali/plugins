@@ -5,6 +5,7 @@ import { scopedSeen, type SeenProbe, type StartupWatch, starting, SYSTEM_WATCH, 
 import { peerUid } from "./libc.ts";
 import { Connection, type EventLine, Stop } from "./connection.ts";
 import { dumps, field, object, same, type Value } from "./json.ts";
+import { hungUp, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
 import { baseName, errnoOf, join, LINUX, purePath, envSet, expandUser, home, strerror, uid } from "./paths.ts";
 import { MIN_APP_PROTOCOL, PROTOCOL, SOCKET_FILE } from "./protocol.ts";
 import { toStderr } from "./printable.ts";
@@ -35,7 +36,7 @@ const EPERM = 1;
 const EACCES = 13;
 
 export type Failure =
-  | { kind: "unreachable"; message: string; sent: boolean; missing?: true }
+  | { kind: "unreachable"; message: string; sent: boolean; missing?: true; full?: true }
   | { kind: "incompatible"; message: string }
   | { kind: "invalid"; message: string }
   | { kind: "method"; code: string; message: string }
@@ -66,6 +67,14 @@ export function errorCode(failure: Failure): string | undefined {
 
 function unreachable(detail?: string): ControlFailure {
   return new ControlFailure({ kind: "unreachable", message: detail === undefined ? NOT_REACHABLE : `${NOT_REACHABLE} (${detail})`, sent: false });
+}
+
+function fullSocket(): ControlFailure {
+  return new ControlFailure({ kind: "unreachable", message: SOCKET_FULL, sent: false, full: true });
+}
+
+function foundFull(error: unknown): boolean {
+  return error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.full === true;
 }
 
 function marked(error: unknown, sent: boolean): unknown {
@@ -203,7 +212,8 @@ function connectSocket(path: string, timeout: number, candidates: readonly strin
       clearTimeout(timer);
       const errno = errnoOf(error);
       socket.destroy();
-      if (errno === ECONNREFUSED) reject(unreachable(`nothing accepts on ${path}`));
+      if (hungUp(error)) reject(fullSocket());
+      else if (errno === ECONNREFUSED) reject(unreachable(`nothing accepts on ${path}`));
       else reject(errno === ENOENT ? socketMissing(path, candidates, seen) : unreachable(socketRefusal(path, errno)));
     });
   });
@@ -256,6 +266,7 @@ async function callOn(connection: Connection, method: string, params: Value | un
     if (!(error instanceof Stop)) throw error;
     if (error.kind === "interrupted") throw new ControlFailure({ kind: "interrupted" });
     if (error.kind === "too_long") throw new ControlFailure({ kind: "method", code: "bad_request", message: error.reason });
+    if (error.kind === "turned_away" && saysFull(error.reason)) throw fullSocket();
     if (error.kind === "turned_away") throw new ControlFailure({ kind: "unreachable", message: turnedAwayText(error.code, error.reason), sent: false });
     throw new ControlFailure({ kind: "unreachable", message: `${NOT_REACHABLE} (${error.reason})`, sent: error.kind !== "closed" });
   }
@@ -269,6 +280,7 @@ async function callOn(connection: Connection, method: string, params: Value | un
 }
 
 export function turnedAwayText(code: string, message: string): string {
+  if (saysFull(message)) return SOCKET_FULL;
   return code === "refused" ? `Ardia didn't let this program control it (${message})` : `${NOT_REACHABLE} (${message})`;
 }
 
@@ -393,6 +405,18 @@ export async function withSession<T>(dataDir: string | undefined, work: (session
       remote?.close();
     }
   }
+  let working = false;
+  return onceThereIsRoom(
+    () =>
+      localSession(dataDir, wait, watch, (session) => {
+        working = true;
+        return work(session);
+      }),
+    (error) => !working && foundFull(error),
+  );
+}
+
+async function localSession<T>(dataDir: string | undefined, wait: HelloWait, watch: StartupWatch, work: (session: Session) => Promise<T>): Promise<T> {
   const candidates = socketFiles(dataDir);
   const { path, socket } = await whileStarting(
     (seen) => {

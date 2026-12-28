@@ -4,6 +4,7 @@ import { checkSocket, ControlFailure, HELLO_NOTICE, HELLO_WAIT, type HelloWait, 
 import { turnedAway } from "./connection.ts";
 import { dumps, field, type JsonObject, object, parse, same, TooDeep, type Value } from "./json.ts";
 import { peerUid } from "./libc.ts";
+import { hungUp, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
 import { baseName, errnoOf, LINUX, strerror, uid } from "./paths.ts";
 import { MAX_LINE_BYTES, MIN_APP_PROTOCOL, PROTOCOL } from "./protocol.ts";
 import { firstAccepting } from "./socket-folder.ts";
@@ -26,6 +27,12 @@ export class Unreachable extends Error {
     public sent = false,
   ) {
     super(message);
+  }
+}
+
+class Full extends Unreachable {
+  constructor() {
+    super(SOCKET_FULL);
   }
 }
 
@@ -100,6 +107,7 @@ export class StreamConnection {
   private dropped = 0;
   private lost: string | undefined;
   private greeting = true;
+  private unheard = false;
   eventCap = EVENT_QUEUE_CAP;
   info: JsonObject = new Map();
 
@@ -108,9 +116,14 @@ export class StreamConnection {
     readonly path = "",
   ) {
     socket.on("data", (chunk: Buffer) => this.received(chunk));
-    socket.on("end", () => this.lose("Ardia closed the connection"));
-    socket.on("close", () => this.lose("Ardia closed the connection"));
-    socket.on("error", (error) => this.lose(`the connection broke (${strerror(errnoOf(error))})`));
+    socket.on("end", () => this.ended("Ardia closed the connection", this.unheard));
+    socket.on("close", () => this.ended("Ardia closed the connection", this.unheard));
+    socket.on("error", (error) => this.ended(`the connection broke (${strerror(errnoOf(error))})`, hungUp(error)));
+  }
+
+  private ended(reason: string, unheard: boolean): void {
+    if (unheard && this.greeting) this.lose(SOCKET_FULL, () => new Full());
+    else this.lose(reason);
   }
 
   get closed(): boolean {
@@ -147,7 +160,7 @@ export class StreamConnection {
       const refused = this.greeting ? turnedAway(message) : undefined;
       if (refused !== undefined) {
         const text = turnedAwayText(refused.code, refused.message);
-        return this.lose(refused.message, () => new Unreachable(text));
+        return this.lose(refused.message, () => (saysFull(refused.message) ? new Full() : new Unreachable(text)));
       }
       if (!(message instanceof Map)) continue;
       this.dispatch(message, line);
@@ -240,7 +253,10 @@ export class StreamConnection {
         rest = rest.subarray(writeSync(fd, rest));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code === "EPIPE" || code === "ECONNRESET") return;
+        if (hungUp(error)) {
+          this.unheard = true;
+          return;
+        }
         if (code !== "EAGAIN" && code !== "EWOULDBLOCK") return failed(error as Error);
       }
       if (rest.length === 0) return;
@@ -332,7 +348,8 @@ function connectSocket(path: string, timeout: number, stopped?: AbortSignal): Pr
       settle();
       const errno = errnoOf(error);
       socket.destroy();
-      reject(errno === ENOENT || errno === ECONNREFUSED ? unreachable() : unreachable(`${name}: ${strerror(errno)}`));
+      if (hungUp(error)) reject(new Full());
+      else reject(errno === ENOENT || errno === ECONNREFUSED ? unreachable() : unreachable(`${name}: ${strerror(errno)}`));
     });
   });
 }
@@ -351,7 +368,14 @@ function checked(path: string, candidates: readonly string[]): void {
   }
 }
 
-export async function connectStream(paths: string | readonly [string, ...string[]], caller: Value, timeout = CONNECT_TIMEOUT, wait: HelloWait = HELLO_WAIT, stopped?: AbortSignal): Promise<StreamConnection> {
+export function connectStream(paths: string | readonly [string, ...string[]], caller: Value, timeout = CONNECT_TIMEOUT, wait: HelloWait = HELLO_WAIT, stopped?: AbortSignal): Promise<StreamConnection> {
+  return onceThereIsRoom(
+    () => connectOnce(paths, caller, timeout, wait, stopped),
+    (error) => error instanceof Full,
+  );
+}
+
+async function connectOnce(paths: string | readonly [string, ...string[]], caller: Value, timeout: number, wait: HelloWait, stopped: AbortSignal | undefined): Promise<StreamConnection> {
   const candidates = typeof paths === "string" ? ([paths] as const) : paths;
   const { path, socket } = await firstAccepting(
     candidates,
