@@ -103,3 +103,10 @@ export function replaceAll(text: string, from: string | undefined, to: string | 
   if (!from || to === undefined || from === to) return text;
   return text.split(from).join(to);
 }
+
+const WATCH_BUFFER = 1024 * 1024;
+
+export function watchesNetwork(message: Pick<Message, "method" | "params">): boolean {
+  const params = (message.params ?? {}) as Record<string, unknown>;
+  return message.method === "Network.enable" && params["maxTotalBufferSize"] === WATCH_BUFFER && params["maxResourceBufferSize"] === WATCH_BUFFER;
+}

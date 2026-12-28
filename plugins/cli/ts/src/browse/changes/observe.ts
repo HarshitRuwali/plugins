@@ -54,6 +54,7 @@ export const FIRST_QUIET = 0.05;
 export const QUIET = 0.12;
 export const POLL = 0.025;
 export const STOP_TIMEOUT = 2.0;
+export const ARRIVAL_WATCH_TIMEOUT = 1.0;
 export const STALE_REQUEST = 1.5;
 export const SWEPT_TYPES = new Set(["XHR", "Fetch", "Ping", "Other", "Preflight", "CSPViolationReport", "Manifest", "Prefetch"]);
 export const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -253,7 +254,7 @@ export class NetworkWatch {
     }
   }
 
-  async start(): Promise<void> {
+  async start(timeout: number | null = null): Promise<void> {
     this.page.state.listeners.push(this.listener);
     activeWatch.set(this.page, this);
     this.watching = true;
@@ -265,18 +266,30 @@ export class NetworkWatch {
     this.enabledHere = true;
     try {
       const session = this.page.session;
-      await this.page.send("Network.enable", { maxTotalBufferSize: WATCH_BUFFER, maxResourceBufferSize: WATCH_BUFFER });
+      await this.enable(timeout);
       this.counting = true;
       if (typeof session === "string" && session === this.page.session) {
         this.page.networkWatched = true;
         this.enabledHere = false;
       }
     } catch (error) {
-      if (error instanceof CdpError || error instanceof Gated) this.enabledHere = false;
+      if (timeout !== null || error instanceof CdpError || error instanceof Gated) this.enabledHere = false;
       await this.stop();
       if (error instanceof BrowseError && !(error instanceof ConnectionLost)) return;
       throw error;
     }
+  }
+
+  private enable(timeout: number | null): Promise<unknown> {
+    const options = timeout === null ? {} : { timeout, markBusy: false };
+    return this.page.send("Network.enable", { maxTotalBufferSize: WATCH_BUFFER, maxResourceBufferSize: WATCH_BUFFER }, options);
+  }
+
+  async resume(): Promise<void> {
+    if (!this.watching || this.page.networkOn || this.page.networkWatched) return;
+    await this.enable(ARRIVAL_WATCH_TIMEOUT);
+    this.page.networkWatched = true;
+    this.enabledHere = false;
   }
 
   busy(): boolean {
@@ -1119,6 +1132,21 @@ export async function settled<T>(page: Page, run: () => Promise<T>, fast = false
     }
     spent("settle_ms", settling);
     await observeHooks.capture(page, watch);
+    return value;
+  } finally {
+    await watch.stop();
+  }
+}
+
+export async function arriving<T>(ctx: Ctx, page: Page, run: () => Promise<T>, landed?: () => Promise<void>): Promise<T> {
+  if (ctx.options["no_changes"]) return run();
+  const watch = new NetworkWatch(page);
+  try {
+    await watch.start(ARRIVAL_WATCH_TIMEOUT);
+    const value = await run();
+    const loaded = page.navigations;
+    await landed?.();
+    await watch.settle(() => navigationBusy(page, loaded), true);
     return value;
   } finally {
     await watch.stop();

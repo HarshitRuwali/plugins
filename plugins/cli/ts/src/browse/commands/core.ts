@@ -12,11 +12,11 @@ import { appTabError, appTabTarget, closeAppTab, openProfileTab } from "../state
 import { type State, targetScope } from "../state/state.ts";
 import { monotonic, waitPageEvents } from "../state/wait.ts";
 import { afterSameDocument, beforeNavigating } from "../read/settle.ts";
-import { arrival, attach, settled } from "../changes/observe.ts";
+import { activeWatch, arrival, arriving, attach, settled } from "../changes/observe.ts";
 import type { View } from "../changes/report.ts";
 import { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { OPEN_FLAGS, openTarget, refuseOnBorrowed, tracksBorrowedNav } from "./borrowed.ts";
+import { noteLanded, OPEN_FLAGS, openTarget, refuseOnBorrowed, tracksBorrowedNav } from "./borrowed.ts";
 import { applyReadDelta, cmdRead } from "./read-page.ts";
 import { type Flags, need, normalizeUrl, type Parsed, parse } from "./parse.ts";
 import { applyOpenOptions, effectiveMediaFeatures, leanOffNotice, pageModes, setInstantMotion, setLeanMode, takeOpenOptions, withOpenModes } from "./setup.ts";
@@ -232,10 +232,18 @@ export async function startNavigation(page: Page, url: string, timeout: number, 
   }
 }
 
+async function keepWatching(page: Page): Promise<void> {
+  try {
+    await activeWatch.get(page)?.resume();
+  } catch (error) {
+    if (sessionGone(error) || error instanceof ConnectionLost || !(error instanceof BrowseError)) throw error;
+  }
+}
+
 async function sendNavigate(ctx: Ctx, page: Page, url: string): Promise<Record<string, unknown>> {
   let result: Record<string, unknown>;
   try {
-    result = await startNavigation(page, url, ctx.timeout);
+    result = await startNavigation(page, url, ctx.timeout, () => keepWatching(page));
   } catch (error) {
     if (error instanceof NavigationRefused) {
       throw new BrowseError(`Ardia's policy only lets the ardia command open web pages (http, https, data, about:blank); ${url} isn't one`, null, "policy_refused");
@@ -418,7 +426,7 @@ export async function newTab(
   const opening = page;
   await withOpenModes(ctx, opening, async () => {
     await applyOpenOptions(ctx, opening);
-    if (url) await navigate(ctx, opening, normalizeUrl(url));
+    if (url) await arriving(ctx, opening, () => navigate(ctx, opening, normalizeUrl(url)));
   });
   if (show) page = await showTab(ctx, page);
   return page;
@@ -469,7 +477,7 @@ export async function leaveOffscreen(ctx: Ctx, page: Page): Promise<Page> {
     if (hadInstantMotion && !fresh.overrides.has("Animation.setPlaybackRate")) {
       await setInstantMotion(state, fresh, true);
     }
-    if (url) await navigate(ctx, fresh, normalizeUrl(url));
+    if (url) await arriving(ctx, fresh, () => navigate(ctx, fresh, normalizeUrl(url)));
   } catch (error) {
     try {
       await shield(() => putBack(state, old, label, pinned, made));
@@ -712,7 +720,7 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
     await withOpenModes(ctx, target, async () => {
       if (!freshTab) await applyOpenOptions(ctx, target);
       if (reporting) await settled(target, () => navigate(ctx, target, url as string));
-      else if (url && !freshTab) await navigate(ctx, target, url);
+      else if (url && !freshTab) await arriving(ctx, target, () => navigate(ctx, target, url), () => noteLanded(state, target));
     }, freshTab ? { lean: false, motion: false } : undefined);
   } catch (error) {
     if (url !== null && !(error instanceof ConnectionLost) && state.frames.has(target.targetId)) {

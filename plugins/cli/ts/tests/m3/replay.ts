@@ -1,5 +1,5 @@
 import { PAGE_DRAWS, PAGE_FIRST_FRAME } from "../../src/browse/js/index.ts";
-import { type Entry, parse, replaceAll, requestForm } from "./canon.ts";
+import { type Entry, parse, replaceAll, requestForm, watchesNetwork } from "./canon.ts";
 
 type Recorded = {
   index: number;
@@ -124,6 +124,7 @@ export class ReplayConn {
   private readonly position = new Map<string, number>();
   private cursor = 0;
   private lastEmit: number;
+  private readonly watched = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stall: ReturnType<typeof setTimeout> | null = null;
   private hoistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -251,10 +252,12 @@ export class ReplayConn {
       this.hooks.batch(() => this.hooks.send(JSON.stringify({ id: message.id, result: LOADED, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })));
       return;
     }
-    const drawn = found ? null : frameProbe(message);
-    if (drawn !== null) {
+    const watches = watchesNetwork(message) && !this.watched.has(session);
+    if (watchesNetwork(message)) this.watched.add(session);
+    const added = found ? null : watches ? {} : frameProbe(message);
+    if (added !== null) {
       this.hooks.note("synthesized", form);
-      this.hooks.batch(() => this.hooks.send(JSON.stringify({ id: message.id, result: drawn, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })));
+      this.hooks.batch(() => this.hooks.send(JSON.stringify({ id: message.id, result: added, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })));
       return;
     }
     if (!found) {

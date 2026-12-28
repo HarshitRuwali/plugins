@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { PAGE_DRAWS, PAGE_FIRST_FRAME } from "../../../src/browse/js/index.ts";
-import type { Message } from "../canon.ts";
+import { type Message, watchesNetwork } from "../canon.ts";
 import { load, type Rewrite } from "./normalize.ts";
 import { BROWSE_LIBRARY } from "./paths.ts";
 
@@ -38,6 +38,14 @@ export const DIVERGENCES: Record<string, Divergence> = {
     python: "nothing: Python sent the input at once",
     ts: "Runtime.callFunctionOn with page.first-frame.js.txt before the first input to a document, and with page.draws.js.txt after input that didn't arrive; replay answers that the page has drawn and is drawing",
     why: "input sent before the first frame is lost, and the error blamed an overlay",
+  },
+  "arrival-network": {
+    row: null,
+    decision: "ardia#18875: a page a command loads has settled when the command returns",
+    commands: "back, forward, reload, diff url, tab new, window new, and an open without a change report, the first time the tab's network is watched",
+    python: "nothing: Python returned at the load event",
+    ts: 'Network.enable {"maxTotalBufferSize": 1048576, "maxResourceBufferSize": 1048576} on the page session before the navigation; replay answers it with an empty result',
+    why: "requests the page already started are waited for, as after a click",
   },
   "temp-tab-marker": {
     row: null,
@@ -209,6 +217,7 @@ export class Rewriter implements Rewrite {
     }
     const current = paramsOf(message);
     if (this.names.has("oopif-auto-attach") && method === "Target.setAutoAttach") return null;
+    if (this.names.has("arrival-network") && watchesNetwork(message)) return null;
     if (this.names.has("first-frame") && method === "Runtime.callFunctionOn" && (params["functionDeclaration"] === PAGE_FIRST_FRAME || params["functionDeclaration"] === PAGE_DRAWS)) return null;
     if (this.names.has("shadow-pierce") && method === "DOM.describeNode" && params["pierce"] === true) return null;
     if (this.names.has("shadow-pierce") && method === "Runtime.callFunctionOn" && params["functionDeclaration"] === PIERCE_DOCUMENT) return null;

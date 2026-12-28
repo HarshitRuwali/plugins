@@ -1,4 +1,5 @@
 {
+ "divergences": ["arrival-network"],
  "steps": [
   {"argv": ["open", "{fixture}/login.html", "--no-changes"], "session": "pages"},
   {"argv": ["get", "text", "body"], "session": "pages"},

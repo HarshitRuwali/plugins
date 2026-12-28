@@ -1,4 +1,5 @@
 {
+ "divergences": ["arrival-network"],
  "steps": [
   {"argv": ["tab", "list"], "session": "tabs"},
   {"argv": ["tab", "new", "{fixture}/login.html", "--label", "login"], "session": "tabs"},

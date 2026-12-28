@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { arriving } from "../changes/observe.ts";
 import { navigate } from "../commands/core.ts";
 import type { Ctx } from "../commands/ctx.ts";
 import { register } from "../commands/index.ts";
@@ -55,7 +56,7 @@ export async function cmdA11y(ctx: Ctx, argv: string[]): Promise<Result> {
   let page: Page;
   if (args.length > 0) {
     page = await currentOrNew(ctx);
-    await navigate(ctx, page, normalizeUrl(args[0] as string));
+    await arriving(ctx, page, () => navigate(ctx, page, normalizeUrl(args[0] as string)));
   } else page = await ctx.state.page();
   const frame = ctx.state.frameFor(page) || page.mainFrame;
   const present = await page.call("() => typeof axe !== 'undefined'", [], { frame, read: true });

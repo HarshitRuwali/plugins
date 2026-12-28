@@ -1,4 +1,5 @@
 {
+ "divergences": ["arrival-network"],
  "source": "tests/test_browse_read.py ReadNavigationInChrome.test_docs_keep_their_page_contents_and_hide_the_site_tree",
  "window": [
   1200,

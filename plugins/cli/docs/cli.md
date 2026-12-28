@@ -958,7 +958,11 @@ POST http://127.0.0.1:8792/api/events → 200
   than the new rows' names (a form dialog) it's left out. Cut text ends with `… more: read -s <css>`; after a
   navigation the `+` list gets what's left of about 5,400 characters and the removed nodes of the last view are a
   count. Values of password fields never show. `open <url>` reports the page it lands on the same way, as a click
-  that navigates does (not inside `script`, where `goto` stays light).
+  that navigates does (not inside `script`, where `goto` prints no report).
+  Every command that loads a page (`open`, `goto`, `tab new`, `withTab` and the other tab helpers, `window new`,
+  `back`, `forward`, `reload`, `a11y <url>`, `diff url`) returns once the page has loaded and the requests it already
+  started are answered, by the rules under **Network writes** and at most 1.5 s after the load, with the shorter quiet
+  window a script's actions use. A request the page starts later still needs `wait`. `--no-changes` returns at load.
 - **URL and title** of the session's tab, when they changed. The URLs keep their path and query, but the values of
   keys that look like credentials (`code`, `token`, `pass`, `secret`, `key`, `sig`, `auth`, `session`, `state`,
   `nonce`, …) and a fragment holding `=` become `…`.
