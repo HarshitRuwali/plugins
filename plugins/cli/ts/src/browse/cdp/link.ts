@@ -316,7 +316,7 @@ export class CdpLink {
     return ident;
   }
 
-  async execute(command: Command, timeout: number | null = 60, ident?: number, signal: AbortSignal | null = currentSignal()): Promise<Message> {
+  async execute(command: Command, timeout: number | null = 60, ident?: number, signal: AbortSignal | null = currentSignal(), untilSent: AbortSignal | null = null): Promise<Message> {
     let consumed = false;
     let id = 0;
     let text: string;
@@ -325,7 +325,7 @@ export class CdpLink {
     try {
       const taken = snapshot(command);
       method = taken.method;
-      if (signal?.aborted) throw new Cancelled();
+      if (signal?.aborted || untilSent?.aborted) throw new Cancelled();
       if (timeout !== null && timeout <= 0) throw new CommandTimeout(method, timeout, false);
       socket = this.usable();
       if (ident !== undefined) {
@@ -349,6 +349,7 @@ export class CdpLink {
         this.pending.delete(id);
         stopTimer();
         signal?.removeEventListener("abort", stop);
+        untilSent?.removeEventListener("abort", stop);
         if (sent) return;
         const queued = this.backlog.findIndex((entry) => entry.id === id);
         if (queued < 0) return;
@@ -371,6 +372,7 @@ export class CdpLink {
         fail,
       });
       signal?.addEventListener("abort", stop, { once: true });
+      untilSent?.addEventListener("abort", stop, { once: true });
       const ms = timerMs(timeout);
       if (ms !== null) stopTimer = later(ms, () => fail(new CommandTimeout(method, timeout as number, sent)));
       const start = () => {
@@ -381,6 +383,7 @@ export class CdpLink {
           return;
         }
         sent = true;
+        untilSent?.removeEventListener("abort", stop);
         this.unanswered.add(id);
         try {
           socket.send(text);

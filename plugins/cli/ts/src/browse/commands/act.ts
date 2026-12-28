@@ -26,9 +26,9 @@ import type { Element, Page } from "../state/page.ts";
 import type { Json } from "../state/records.ts";
 import { canUseNativeInput, MAX_CLICK_BATCH_DELAY_MS, MAX_CLICK_BATCH_POINTS, nativeText } from "../state/tabtools.ts";
 import { newTab } from "./core.ts";
+import { openingTab } from "./opening.ts";
 import { isSecret, markSecret } from "../state/secrets.ts";
 import { targetScope, withTarget } from "../state/state.ts";
-import * as temptabs from "../state/temptabs.ts";
 import type { Ctx } from "./ctx.ts";
 import { hooks, register } from "./index.ts";
 import { leadingSelector, need, parse, SELECTOR_ALIAS, SELECTOR_FLAG, withSelector } from "./parse.ts";
@@ -183,10 +183,8 @@ async function cmdClick(ctx: Ctx, argv: string[]): Promise<Result> {
   if (options["new_tab"]) {
     const href = await page.call("(el) => { const a = el.closest('a[href]'); return a ? a.href : null; }", [element], { frame: element.frame });
     if (!href) throw new BrowseError(`--new-tab needs a link; ${selector} has no href`);
-    const bound = targetScope.getStore() !== undefined;
-    const previous = ctx.state.current;
-    const tab = await newTab(ctx, String(href), null, false, false, (late) => temptabs.mustClose(ctx.state, late, true), null, !bound);
-    if (!bound) ctx.state.current = previous || tab.targetId;
+    const activate = targetScope.getStore() === undefined && ctx.state.current === null;
+    const tab = await openingTab(ctx.state, { activate }, (created) => newTab(ctx, String(href), null, false, false, created, activate));
     return new Result({ clicked: selector, newTab: ctx.state.tabId(tab.targetId), url: tab.url });
   }
   if (options["touch"]) {

@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import nodePath from "node:path";
 import { defaultPath } from "../media/paths.ts";
 import { describeRedirect, newTab, pageTitle, PROFILE_NEEDS_NAME } from "../commands/core.ts";
+import { openingTab } from "../commands/opening.ts";
 import { fillFormBatch } from "../commands/act.ts";
 import { closeTab } from "../commands/tabs.ts";
 import { record } from "../state/records.ts";
@@ -723,30 +724,14 @@ async function serveParallelOpenTab(run: ScriptRun, words: string[], index: numb
   const tabCtx = options["lean"] || options["instant_motion"] ? new Ctx(run.ctx.state, tabOptions, run.ctx.cwd, run.ctx.env, run.ctx.stdin, "tab") : run.ctx;
   const runOpen = async (activate: boolean): Promise<Answer> => {
     const state = run.ctx.state;
-    const prevCurrent = state.current;
-    const prevPinned = state.pinnedTarget;
-    const prevLostTab = state.lostTab;
-    let createdId: string | null = null;
     try {
-      const [page, title] = await run.runLimit.run(async () => {
-        const opened = await newTab(
-          tabCtx,
-          url,
-          label,
-          false,
-          false,
-          (late) => temptabs.mustClose(run.ctx.state, late, true),
-          (id) => {
-            createdId = id;
-            run.openedInRun.add(id);
-            state.tabOpening(id);
-          },
-          activate,
-          profile,
-        );
-        return [opened, await pageTitle(opened)] as const;
-      });
-      state.tabOpened(page.targetId);
+      const opening = { activate, created: (id: string) => void run.openedInRun.add(id), closed: (id: string) => void run.openedInRun.delete(id) };
+      const [page, title] = await openingTab(state, opening, (created) =>
+        run.runLimit.run(async () => {
+          const opened = await newTab(tabCtx, url, label, false, false, created, activate, profile);
+          return [opened, await pageTitle(opened)] as const;
+        }),
+      );
       const tabId = run.ctx.state.tabId(page.targetId);
       const appTabId = run.ctx.state.appTabs.get(page.targetId) ?? null;
       const redirect = describeRedirect(requested, page.url);
@@ -769,26 +754,6 @@ async function serveParallelOpenTab(run: ScriptRun, words: string[], index: numb
         ...(activate ? { ranOn: page.targetId } : {}),
       };
     } catch (error) {
-      if (createdId !== null) {
-        const targetId = createdId;
-        await shield(async () => {
-          const app = state.appTabs.get(targetId);
-          const outcome = await temptabs.closeReserved(state, targetId);
-          if (outcome.closed) {
-            state.dropRecorded(app);
-            state.forgetTarget(targetId);
-            run.openedInRun.delete(targetId);
-          } else {
-            temptabs.mustClose(state, targetId, true);
-          }
-          if (activate) {
-            if (state.current === targetId || state.current === null) state.current = prevCurrent;
-            if (state.pinTab && (state.pinnedTarget === targetId || state.pinnedTarget === null)) state.pinnedTarget = prevPinned;
-          }
-          if (state.lostTab?.target === targetId) state.lostTab = prevLostTab;
-          state.tabOpenFailed(targetId);
-        });
-      }
       return pageFailure(error, index);
     }
   };

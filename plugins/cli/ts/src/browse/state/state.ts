@@ -503,11 +503,32 @@ export class State extends Refs implements temptabs.TempTabState {
     for (const listener of [...this.onNavigated]) listener(targetId, url);
   }
 
+  asLost(targetId: string): LostTab {
+    return {
+      target: targetId,
+      app: this.appTabs.get(targetId),
+      tab: this.tabIds.get(targetId),
+      generation: this.appGenerations.get(targetId) ?? null,
+      opened: this.opened.has(targetId),
+      borrowed: this.attached === targetId,
+      window: this.tabWindows.get(targetId) ?? null,
+      url: this.pages.get(targetId)?.url || String(this.targetInfos.get(targetId)?.["url"] ?? ""),
+    };
+  }
+
+  backTo(targetId: string | null): void {
+    try {
+      this.current = targetId;
+    } catch (error) {
+      if (!(error instanceof BrowseError)) throw error;
+      this.currentTarget = targetId;
+    }
+  }
+
   forgetTarget(targetId: string): void {
     this.usedAt.delete(targetId);
     const page = this.pages.get(targetId);
-    const lastUrl = page?.url || String(this.targetInfos.get(targetId)?.["url"] ?? "");
-    const window = this.tabWindows.get(targetId) ?? null;
+    const lost = this.asLost(targetId);
     this.tabWindows.delete(targetId);
     this.pages.delete(targetId);
     if (![...this.pages.values()].some((other) => other.overrides?.has("Ardia.setLeanMode"))) {
@@ -518,7 +539,6 @@ export class State extends Refs implements temptabs.TempTabState {
     }
     for (const forget of this.onForget) forget(targetId, page);
     page?.detach();
-    const wasOpened = this.opened.has(targetId);
     this.opened.delete(targetId);
     this.created.delete(targetId);
     this.persisted.delete(targetId);
@@ -533,16 +553,7 @@ export class State extends Refs implements temptabs.TempTabState {
     this.setOffscreen(targetId, false);
     for (const [label, owner] of [...this.labels]) if (owner === targetId) this.labels.delete(label);
     if (this.current === targetId && !this.pinTab) {
-      this.lostTab = {
-        target: targetId,
-        app: this.appTabs.get(targetId),
-        tab: this.tabIds.get(targetId),
-        generation: this.appGenerations.get(targetId) ?? null,
-        opened: wasOpened,
-        borrowed: this.attached === targetId,
-        window,
-        url: lastUrl,
-      };
+      this.lostTab = lost;
       this.current = null;
     }
     this.appTabs.delete(targetId);

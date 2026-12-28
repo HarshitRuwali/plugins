@@ -3629,8 +3629,11 @@ Its page core (slice D3: `browse/state/page.ts`, `state.ts`, `refs.ts`, `apptabs
   the reservation is released and the tab stays the session's, and after a Ctrl-C the tab goes on the list of tabs the
   daemon keeps closing (`tab_close_interrupted`). Python finishes the reservation either way, dropping the tab from the
   registry's opened list while it may still be open. After the Ctrl-C the session's tab is no longer that tab, and
-  another `tab close` on it answers `tab_closing`. `tab new` and `window new` queue a tab whose creation was answered
-  after a Ctrl-C for closing, as `set viewport` does; Python leaves it open.
+  another `tab close` on it answers `tab_closing`. Every command that opens a tab, except `tab clone` (the app
+  makes that one), queues one whose creation was answered after a Ctrl-C for closing, as `set viewport` does; Python
+  leaves it open. `tab new`, `window new`, `click --new-tab`
+  and a script's tab helpers also close the tab they made when its page doesn't load or the command is interrupted, and
+  leave the session on the tab it was on. A failed `open` keeps its tab, which is then the session's.
 - `tab new` and `window new` with global page setup (`--enable`, `--init-script`, `--capture-console`) answer
   `unsupported` until the init-script slice lands, as `open` does.
 - Three more TypeScript-only metric flags, `tab_close_interrupted`, `dialog_dismissed_after_failure` and
