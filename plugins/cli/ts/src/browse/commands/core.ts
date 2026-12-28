@@ -1,6 +1,6 @@
 import { redact } from "../../redact.ts";
 import { type Browser } from "../cdp/browser.ts";
-import { Cancelled, shield, sleep, untilCancelled } from "../cdp/cancel.ts";
+import { Cancelled, currentSignal, shield, sleep, untilCancelled } from "../cdp/cancel.ts";
 import * as temptabs from "../state/temptabs.ts";
 import { BrowseError, CdpError, ConnectionLost, Gated, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { envelopeGone } from "../cdp/raw.ts";
@@ -337,7 +337,6 @@ async function reopenLostTab(state: State, url: string | null): Promise<string> 
       null,
       false,
       false,
-      (late) => temptabs.mustClose(state, late, true),
       (id) => {
         createdId = id;
       },
@@ -359,7 +358,6 @@ export async function newTab(
   label: string | null = null,
   window = false,
   show = false,
-  abandoned: ((targetId: string) => void) | null = null,
   created: ((targetId: string) => void) | null = null,
   activate = true,
   profile: string | null = null,
@@ -379,22 +377,19 @@ export async function newTab(
     if (window) params["newWindow"] = true;
     let result: Record<string, unknown>;
     try {
-      if (abandoned === null) result = await (state.browser as Browser).send("Target.createTarget", params);
-      else {
-        const creating = (state.browser as Browser).send("Target.createTarget", params, { signal: null });
-        try {
-          result = await untilCancelled(creating);
-        } catch (error) {
-          if (error instanceof Cancelled) {
-            creating.then(
-              (late) => {
-                if (typeof late["targetId"] === "string") abandoned(late["targetId"]);
-              },
-              () => {},
-            );
-          }
-          throw error;
+      const creating = (state.browser as Browser).send("Target.createTarget", params, { signal: null, untilSent: currentSignal() });
+      try {
+        result = await untilCancelled(creating);
+      } catch (error) {
+        if (error instanceof Cancelled) {
+          creating.then(
+            (late) => {
+              if (typeof late["targetId"] === "string") temptabs.mustClose(state, late["targetId"], true);
+            },
+            () => {},
+          );
         }
+        throw error;
       }
     } catch (error) {
       if (error instanceof Gated) throw new BrowseError(`Ardia's policy refused to open a tab for the ardia command (${error.refusal})`, null, "policy_refused");
@@ -463,7 +458,7 @@ export async function leaveOffscreen(ctx: Ctx, page: Page): Promise<Page> {
   const priorUserMedia = page.userMediaFeatures ? page.userMediaFeatures.map((item) => ({ ...item })) : null;
   let fresh: Page;
   try {
-    fresh = await newTab(ctx, null, label, false, false, (late) => temptabs.mustClose(state, late, true), (created) => made.push(created));
+    fresh = await newTab(ctx, null, label, false, false, (created) => made.push(created));
     if (hadLean && !fresh.overrides.has("Ardia.setLeanMode")) {
       await setLeanMode(state, fresh, true);
     }
@@ -685,7 +680,6 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
       (options["label"] as string | undefined) ?? null,
       false,
       show && !reporting,
-      (late) => temptabs.mustClose(state, late, true),
       null,
       true,
       profile,

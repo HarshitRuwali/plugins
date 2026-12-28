@@ -240,12 +240,17 @@ export async function closeUntracked(state: TempTabState, targetId: string): Pro
   }
 }
 
+function lockBusy(error: unknown): false {
+  if (error instanceof BrowseError && error.code === "lock_busy") return false;
+  throw error;
+}
+
 async function retryCloses(state: TempTabState): Promise<void> {
   const pending = state.mustClose;
   let delay = RETRY_FIRST;
   while (pending.size > 0) {
     for (const targetId of [...pending]) {
-      if (await closeQueued(state, targetId)) {
+      if (await closeQueued(state, targetId).catch(lockBusy)) {
         pending.delete(targetId);
         state.reservedCloses?.delete(targetId);
         state.forgetTarget(targetId);

@@ -99,19 +99,21 @@ export type SendOptions = {
   timeout?: number | null;
   mutation?: boolean;
   signal?: AbortSignal | null;
+  untilSent?: AbortSignal | null;
 };
 
 const sendReserved = Symbol("sendReserved");
 
-type TakenOptions = { session: string | null; timeout: number | null; mutation: boolean; signal: AbortSignal | null };
+type TakenOptions = { session: string | null; timeout: number | null; mutation: boolean; signal: AbortSignal | null; untilSent: AbortSignal | null };
 
 function readOptions(options: SendOptions): TakenOptions {
-  const { session, timeout, mutation, signal } = options;
+  const { session, timeout, mutation, signal, untilSent } = options;
   return {
     session: session ?? null,
     timeout: timeout === undefined ? 30 : timeout,
     mutation: mutation ?? false,
     signal: signal === undefined ? currentSignal() : signal,
+    untilSent: untilSent ?? null,
   };
 }
 
@@ -207,7 +209,7 @@ export class Browser {
   }
 
   async [sendReserved](method: string, params: CdpResult | null | undefined, options: SendOptions, ident?: number): Promise<CdpResult> {
-    const { session, timeout, mutation, signal } = readOptions(options);
+    const { session, timeout, mutation, signal, untilSent } = readOptions(options);
     const link = this.link;
     if (link === null || link.lost) {
       if (ident !== undefined) link?.attaching.delete(ident);
@@ -218,7 +220,7 @@ export class Browser {
     const started = clock();
     let response: Record<string, unknown>;
     try {
-      response = await link.execute(command, timeout, ident, signal);
+      response = await link.execute(command, timeout, ident, signal, untilSent);
     } catch (error) {
       if (error instanceof CommandFailed) throw failure(method, error);
       if (error instanceof CommandTimeout) {
