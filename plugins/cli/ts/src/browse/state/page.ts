@@ -48,6 +48,7 @@ const NO_FRAME_WHY = (tab: string) =>
 const CRASH_SAFE = new Set(["Inspector.enable", "Page.reload", "Page.navigate"]);
 const BUSY_SAFE = new Set(["Page.handleJavaScriptDialog"]);
 const OTHER_WORLD = "same JavaScript world";
+const PSEUDO_CLASS = "CSSPseudoElement";
 const NO_SESSION = "Session with given id not found";
 export const FRAME_GONE = "That frame is gone. Run `ardia browse frame main` or snapshot again";
 const STALE_CONTEXT = ["Cannot find context", "Execution context was destroyed", "Cannot find default execution context", "Inspected target navigated", "Could not find object with given id"];
@@ -761,7 +762,10 @@ export class Page {
       throw error;
     }
     const remote = record(result["object"]);
-    return typeof remote["objectId"] === "string" ? new Element(frame, remote["objectId"], backendId, label) : null;
+    if (typeof remote["objectId"] !== "string") return null;
+    const element = new Element(frame, remote["objectId"], backendId, label);
+    if (remote["className"] !== PSEUDO_CLASS) return element;
+    return this.elementFrom(await this.call("(pseudo) => pseudo.element", [element], { frame, byValue: false, read: true }), frame, label);
   }
 
   async hidden(): Promise<boolean> {
