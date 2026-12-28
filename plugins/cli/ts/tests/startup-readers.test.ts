@@ -7,7 +7,7 @@ import path from "node:path";
 import "./libc-loaded.ts";
 import { answerOf, type Ask, browserProcesses, browserSeen, childProcess, exactLaunch, heldLocksOf, type Launch, linuxLaunch, linuxLaunchLine, servesDataDir } from "../src/browser-process.ts";
 import { ControlMissing, fromControl, resolve, resolveInstance } from "../src/browse/endpoint.ts";
-import { ControlFailure, dataTarget, installedDataDir, socketFiles, withSession } from "../src/control.ts";
+import { ControlFailure, dataTarget, installedDataDir, socketFiles, socketState, withSession } from "../src/control.ts";
 import { requireControl } from "../src/control-file.ts";
 import { controlFilePath } from "../src/socket-folder.ts";
 import { firstAccepting } from "../src/socket-folder.ts";
@@ -118,6 +118,30 @@ test.skipIf(NOT_LINUX || process.getuid?.() === 0)("a command whose first socket
   } finally {
     chmodSync(second, 0o700);
   }
+});
+
+test("a full Ardia is named at once while it starts, never after the startup wait, in either socket order", async () => {
+  const live = path.join(t.data, "ArdiaControl.sock");
+  const missing = path.join(t.root, "ArdiaControl.sock");
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise<void>((ready) => server.listen(live, ready));
+  try {
+    for (const files of [[missing, live], [live, missing]] as const) {
+      const watch = watching(true);
+      expect(await failing(stream(files, watch))).toMatch(/^Too many programs are connected to Ardia/u);
+      expect(watch.slept).toEqual([]);
+    }
+    const watch = watching(true);
+    expect(await failing(session(t.data, watch))).toMatch(/^Too many programs are connected to Ardia/u);
+    expect(watch.slept).toEqual([]);
+  } finally {
+    server.close();
+  }
+}, 20000);
+
+test("a full socket is final for the startup wait, whatever the other candidate says", async () => {
+  const full = new ControlFailure({ kind: "unreachable", message: "full", sent: false, full: true });
+  expect(socketState(full)).toBe("final");
 });
 
 test("a socket left by a crash is retried until the starting Ardia replaces it", async () => {

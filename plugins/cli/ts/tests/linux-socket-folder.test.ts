@@ -7,12 +7,13 @@ import "./libc-loaded.ts";
 import { announcePath, announcePaths } from "../src/browse/daemon/announce.ts";
 import { controlFilePath, DEVTOOLS_ENDPOINT_METHOD, fromControl, resolve } from "../src/browse/endpoint.ts";
 import { endpointKey } from "../src/browse/request.ts";
-import { NotConnected, releaseControlGrant, releaseControlGrants } from "../src/browse/state/apptabs.ts";
+import { NotConnected, releaseControlGrant, releaseControlGrants, SocketFull, UnsafeSocket } from "../src/browse/state/apptabs.ts";
 import { call, ControlFailure, type Failure, HELLO_WAIT, socketFiles } from "../src/control.ts";
 import { agentPaths, serviceUnit } from "../src/hooks/agent.ts";
 import { hooksFile } from "../src/hooks/cli.ts";
 import { hooksService } from "../src/hooks/commands.ts";
 import { watchHooks } from "../src/hooks/service.ts";
+import { SOCKET_FULL } from "../src/full-socket.ts";
 import { LINUX } from "../src/paths.ts";
 import { socketOrder } from "../src/socket-folder.ts";
 import { connectStream } from "../src/stream.ts";
@@ -464,6 +465,20 @@ linuxTest("with the old app owning ~/.config/ardia and another Ardia in ardia-gp
     await gpui.stop();
     await webui.stop();
   }
+});
+
+linuxTest("a socket that is full after a connection broke is the reason given, not an unsafe one tried before it", async () => {
+  const root = home();
+  const file = path.join(root, ".config", "ardia", "ArdiaControl.json");
+  writeControl(file, process.pid, "t".repeat(43));
+  let tried = 0;
+  const call = () => {
+    tried += 1;
+    return Promise.reject(tried === 1 ? new UnsafeSocket() : new SocketFull(true));
+  };
+  const error = await withEnv({ HOME: root }, () => fromControl(file, null, call).catch((thrown: Error) => thrown));
+  assert.equal(tried, 2);
+  assert.equal((error as Error).message, SOCKET_FULL);
 });
 
 linuxTest("naming the old ~/.config/ardia folder itself to browse with --data-dir or ARDIA_DATA_DIR uses only that folder's socket", async () => {

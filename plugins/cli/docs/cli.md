@@ -1861,7 +1861,12 @@ version of that unsound: e7f251520 and the commits before it).
   `connectFailure`). Until Ardia has answered `hello` nothing else was sent, so `controlCall` tries again every 100 ms
   for up to 2 s, within its own timeout; after that answer only reads such as `windows` are sent a second time. If none
   frees up, `set viewport` answers `unreachable` and says too many programs are connected, never
-  `viewport_needs_hidden_tab`.
+  `viewport_needs_hidden_tab`. `open --profile`, `tab new --profile` and `tab clone` say the same, except that
+  `tab clone --tab t1` can fail earlier, because it finds `t1` in the tab list, which a full Ardia doesn't give out. On macOS the look-up of
+  the process behind such a connection can fail with `ENOTCONN` first; that counts as full too, not as another Ardia.
+- Commands that use the control socket directly (`ardia tabs`, `call`, `events`, the hooks service) follow the same rule
+  (`ts/src/full-socket.ts`): they try again for up to 2 s before Ardia has answered `hello`, never after, and then say
+  that too many programs are connected instead of that Ardia isn't running.
 
 A refused `Target.attachToTarget` also says what Ardia's own tab list has for that page (`ardia windows`): the tab and
 its address, or that no tab holds it. The command used to print the off-the-list sentence for every refusal, which hid

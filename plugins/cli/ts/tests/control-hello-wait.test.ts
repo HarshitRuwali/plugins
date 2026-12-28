@@ -7,6 +7,7 @@ import "./libc-loaded.ts";
 import { ControlFailure, HELLO_WAIT, NOT_REACHABLE, withSession } from "../src/control.ts";
 import { Service } from "../src/hooks/service.ts";
 import { type Value } from "../src/json.ts";
+import { SOCKET_FULL } from "../src/full-socket.ts";
 import { connectStream, Stopped, Unreachable } from "../src/stream.ts";
 import { FakeArdia, until } from "./fake-ardia.ts";
 
@@ -205,9 +206,9 @@ test("Ardia's answer to the prompt, sent as an id-null error before it closes, i
   try {
     await assert.rejects(
       withSession(full.dir, async () => "answered", quick),
-      (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message.startsWith("Ardia didn't let this program control it (Too many programs"),
+      (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message === SOCKET_FULL && !error.failure.sent,
     );
-    await assert.rejects(connectStream(socketOf(full), caller, undefined, quick), (error: unknown) => error instanceof Unreachable && error.message.startsWith("Ardia didn't let this program control it (Too many programs"));
+    await assert.rejects(connectStream(socketOf(full), caller, undefined, quick), (error: unknown) => error instanceof Unreachable && error.message === SOCKET_FULL && !error.sent);
     await assert.rejects(
       withSession(denied.dir, async () => "answered", quick),
       (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message === `Ardia didn't let this program control it (${DENIED})`,

@@ -1,6 +1,7 @@
 import { writeSync } from "node:fs";
 import type { Socket } from "node:net";
 import { dumps, field, object, parse, TooDeep, type Value } from "./json.ts";
+import { hungUp, SOCKET_FULL } from "./full-socket.ts";
 import { errnoOf, strerror } from "./paths.ts";
 import { MAX_LINE_BYTES } from "./protocol.ts";
 import { utf8 } from "./util/codepoints.ts";
@@ -91,9 +92,14 @@ export class Connection {
     private readonly onWake: (wake: (() => void) | undefined) => void,
   ) {
     socket.on("data", (chunk: Buffer) => this.received(chunk));
-    socket.on("end", () => this.lose(CLOSED));
-    socket.on("close", () => this.lose(CLOSED));
-    socket.on("error", (error) => this.lose(`${BROKE} (${strerror(errnoOf(error))})`));
+    socket.on("end", () => this.ended(CLOSED, this.writeFailure !== undefined));
+    socket.on("close", () => this.ended(CLOSED, this.writeFailure !== undefined));
+    socket.on("error", (error) => this.ended(`${BROKE} (${strerror(errnoOf(error))})`, hungUp(error)));
+  }
+
+  private ended(reason: string, unheard: boolean): void {
+    if (unheard && this.greeting && this.lost === undefined) this.refusal = new Stop(SOCKET_FULL, "turned_away");
+    this.lose(reason);
   }
 
   private notify(): void {
