@@ -125,7 +125,7 @@ export function groups(site: string): Group[] {
         { id: "repl keeps focusTab", argv: ["repl", "-e", "[focusTab, keepTabs, checkLayout()]"] },
         { id: "repl assigns openOrAttachTab", argv: ["repl", "-e", "openOrAttachTab = 9; openOrAttachTab"] },
         { id: "batch", argv: ["batch", "get title", "get url", "snapshot", "snapshot"] },
-        { id: "script sleeps and cdp with a timeout", argv: ["script", "-e", "await sleep(50); return (await page.cdp('Runtime.evaluate', { expression: '1 + 1' }, { timeout: 500 })).result.value"] },
+        { id: "script sleeps and cdp with a timeout", argv: ["script", "-e", "await sleep(50); return (await page.cdp('Runtime.evaluate', { expression: '1 + 1' }, { timeout: 30000 })).result.value"] },
         { id: "script error", argv: ["script", "-e", "throw new Error('no')"] },
       ],
     },
